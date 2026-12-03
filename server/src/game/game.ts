@@ -31,6 +31,7 @@ export interface JoinTokenData {
     quests?: string[];
     groupData: {
         autoFill: boolean;
+        arenaSide?: number;
         playerCount: number;
         groupHashToJoin: string;
     };
@@ -82,6 +83,22 @@ export class Game {
     netSyncWarnings = 0;
 
     joinTokens = new Map<string, JoinToken>();
+
+    arenaReservationsReceived = 0;
+
+    getArenaFreeSeats() {
+        const free = [this.teamMode as number, this.teamMode as number];
+        for (const player of this.playerBarn.livingPlayers) {
+            if (player.arenaSide !== undefined) free[player.arenaSide]--;
+        }
+        const now = Date.now();
+        for (const token of this.joinTokens.values()) {
+            if (token.type !== "join" || token.expiresAt < now) continue;
+            const side = token.data.groupData.arenaSide;
+            if (side !== undefined) free[side]--;
+        }
+        return free;
+    }
 
     get aliveCount(): number {
         return this.playerBarn.livingPlayers.length;
@@ -344,6 +361,7 @@ export class Game {
     get canJoin(): boolean {
         return (
             this.aliveCount < this.map.mapDef.gameMode.maxPlayers
+            && (this.mapName !== "arena" || !this.started)
             && !this.over
             && this.startedTime < 60
         );
@@ -375,8 +393,10 @@ export class Game {
         }
     }
 
-    addJoinTokens(tokens: FindGamePrivateBody["playerData"], autoFill: boolean) {
+    addJoinTokens(tokens: FindGamePrivateBody["playerData"], autoFill: boolean, arenaSide?: number) {
+        if (arenaSide !== undefined) this.arenaReservationsReceived++;
         const groupData = {
+            arenaSide,
             playerCount: tokens.length,
             groupHashToJoin: "",
             autoFill,

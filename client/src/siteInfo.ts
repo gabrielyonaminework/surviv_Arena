@@ -46,9 +46,9 @@ export class SiteInfo {
             const mode = modes[i];
             const mapDef = (MapDefs[mode.mapName as MapDefKey] || MapDefs.main)
                 .desc;
-            const buttonText = mapDef.buttonText
-                ? mapDef.buttonText
-                : GameConfig.TeamModeToString[mode.teamMode];
+            const buttonText = mode.mapName === "arena"
+                ? `arena-${mode.teamMode}v${mode.teamMode}`
+                : mapDef.buttonText ?? GameConfig.TeamModeToString[mode.teamMode];
             availableModes.push({
                 icon: mapDef.icon,
                 buttonCss: mapDef.buttonCss,

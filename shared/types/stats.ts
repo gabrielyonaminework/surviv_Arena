@@ -16,6 +16,7 @@ export const zMatchHistoryRequest = z.object({
     teamModeFilter: z.union([
         z.literal(TeamMode.Solo),
         z.literal(TeamMode.Duo),
+        z.literal(TeamMode.Trio),
         z.literal(TeamMode.Squad),
         z.literal(ALL_TEAM_MODES),
     ]),
@@ -113,6 +114,7 @@ export interface Mode {
 const teamModeMap = {
     solo: TeamMode.Solo,
     duo: TeamMode.Duo,
+    trio: TeamMode.Trio,
     squad: TeamMode.Squad,
 };
 
@@ -120,7 +122,7 @@ export const zLeaderboardsRequest = z.object({
     interval: z.enum(["daily", "weekly", "alltime"]),
     mapId: z.enum(VALID_MAP_IDS).transform((v) => Number(v)),
     type: z.enum(["most_kills", "most_damage_dealt", "kpg", "kills", "wins"]),
-    teamMode: z.enum(["solo", "duo", "squad"]).transform((mode) => teamModeMap[mode]),
+    teamMode: z.enum(["solo", "duo", "trio", "squad"]).transform((mode) => teamModeMap[mode]),
 });
 
 export type LeaderboardResponse =

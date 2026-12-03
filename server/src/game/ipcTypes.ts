@@ -8,6 +8,7 @@ export interface GameData {
     teamMode: TeamMode;
     mapName: MapDefKey;
     canJoin: boolean;
+    arena?: { freeSeats: number[]; reservationsReceived: number };
     aliveCount: number;
     startedTime: number;
     stopped: boolean;
@@ -45,6 +46,7 @@ export interface UpdateDataMsg extends GameData {
 
 export interface AddJoinTokenMsg {
     type: ProcessMsgType.AddJoinToken;
+    arenaSide?: number;
     autoFill: boolean;
     tokens: FindGamePrivateBody["playerData"];
 }

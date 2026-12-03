@@ -126,6 +126,9 @@ class ServerGame extends Game {
             teamMode: this.teamMode,
             mapName: this.mapName,
             canJoin: this.canJoin,
+            arena: this.mapName === "arena"
+                ? { freeSeats: this.getArenaFreeSeats(), reservationsReceived: this.arenaReservationsReceived }
+                : undefined,
             aliveCount: this.aliveCount,
             startedTime: this.startedTime,
             stopped: this.stopped,
@@ -216,7 +219,7 @@ process.on("message", (msg: ProcessMsg) => {
 
     switch (msg.type) {
         case ProcessMsgType.AddJoinToken:
-            game.addJoinTokens(msg.tokens, msg.autoFill);
+            game.addJoinTokens(msg.tokens, msg.autoFill, msg.arenaSide);
             break;
         case ProcessMsgType.AddSpectateToken:
             game.addSpectateToken(msg.token, msg.data);

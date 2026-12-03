@@ -54,6 +54,15 @@ export class GameProcess {
     onCreatedCbs: Array<(_proc: typeof this) => void> = [];
 
     avaliableSlots = 0;
+    private arenaReservationsSent = 0;
+    private pendingArenaSeats: Array<{ sequence: number; side: number; count: number }> = [];
+
+    findArenaSide(count: number) {
+        const seats = this.gameData.arena?.freeSeats.slice() ?? [this.gameData.teamMode, this.gameData.teamMode];
+        for (const reservation of this.pendingArenaSeats) seats[reservation.side] -= reservation.count;
+        // Fill one side first so a subsequent full party can still fit.
+        return seats.findIndex(free => free >= count);
+    }
 
     reusedCount = 0;
 
@@ -104,6 +113,10 @@ export class GameProcess {
                     this.manager.processById.set(this.gameData.id, this);
                 }
                 this.gameData = msg;
+                if (msg.arena) {
+                    const received = msg.arena.reservationsReceived;
+                    this.pendingArenaSeats = this.pendingArenaSeats.filter(r => r.sequence > received);
+                }
                 if (this.gameData.stopped) {
                     this.stoppedTime = Date.now();
                     this.state = ProcState.Idle;
@@ -127,6 +140,9 @@ export class GameProcess {
         this.gameData.teamMode = config.teamMode;
         this.gameData.mapName = config.mapName;
         this.gameData.stopped = false;
+        this.gameData.arena = undefined;
+        this.arenaReservationsSent = 0;
+        this.pendingArenaSeats = [];
         this.state = ProcState.CreatingGame;
 
         const mapDef = MapDefs[this.gameData.mapName as MapDefKey];
@@ -136,12 +152,18 @@ export class GameProcess {
     }
 
     addJoinTokens(tokens: FindGamePrivateBody["playerData"], autoFill: boolean) {
+        let arenaSide: number | undefined;
+        if (this.gameData.mapName === "arena") {
+            arenaSide = this.findArenaSide(tokens.length);
+            this.pendingArenaSeats.push({ sequence: ++this.arenaReservationsSent, side: arenaSide, count: tokens.length });
+        }
         this.send({
             type: ProcessMsgType.AddJoinToken,
+            arenaSide,
             autoFill,
             tokens,
         });
-        this.avaliableSlots--;
+        if (arenaSide === undefined) this.avaliableSlots--;
     }
 
     addSpectateToken(token: string, data: SpectateTokenData) {
@@ -281,12 +303,16 @@ export class GameProcessManager {
     }
 
     async findGame(body: FindGamePrivateBody): Promise<GameProcess | undefined> {
+        const arena = body.mapName === "arena";
+        if (arena && (body.teamMode < 1 || body.teamMode > 3 || body.playerData.length < 1
+            || body.playerData.length > body.teamMode)) return undefined;
+
         let proc: GameProcess | undefined = this.processes
             .filter((proc) => {
                 const game = proc.gameData;
                 return (
                     (game.canJoin || proc.state === ProcState.CreatingGame)
-                    && proc.avaliableSlots > 0
+                    && (arena ? proc.findArenaSide(body.playerData.length) >= 0 : proc.avaliableSlots > 0)
                     && game.teamMode === body.teamMode
                     && game.mapName === body.mapName
                 );
@@ -306,18 +332,21 @@ export class GameProcessManager {
             return undefined;
         }
 
+        // IPC preserves order with Create. Reserve arena seats before another request can select them.
+        if (arena) proc.addJoinTokens(body.playerData, body.autoFill);
+
         // if the game has not finished creating
         // wait for it to be created to send the find game response
         if (proc.state !== ProcState.Running) {
             return await new Promise((resolve) => {
                 proc.onCreatedCbs.push((proc) => {
-                    proc.addJoinTokens(body.playerData, body.autoFill);
+                    if (!arena) proc.addJoinTokens(body.playerData, body.autoFill);
                     resolve(proc);
                 });
             });
         }
 
-        proc.addJoinTokens(body.playerData, body.autoFill);
+        if (!arena) proc.addJoinTokens(body.playerData, body.autoFill);
 
         return proc;
     }

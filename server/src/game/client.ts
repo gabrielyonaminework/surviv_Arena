@@ -221,8 +221,8 @@ export class ClientBarn {
 
             if (joinData) {
                 if (joinData.type === "join") {
-                    client = this.game.clientBarn.addClientWithPlayer(socket, joinData.data, joinMsg);
                     this.game.joinTokens.delete(joinMsg.joinToken);
+                    client = this.game.clientBarn.addClientWithPlayer(socket, joinData.data, joinMsg);
                 } else {
                     client = this.game.clientBarn.addSpectatorClient(socket, joinData.data);
                 }
@@ -726,6 +726,7 @@ export class Client {
                 this.ack = imsg.seq;
 
                 if (!player) break;
+                if (this.game.mapName === "arena" && !this.game.started) break;
                 player.handleInput(imsg);
                 break;
             }

@@ -106,6 +106,7 @@ export enum MapId {
     Birthday = 8,
     Beach = 9,
     FactionPotato = 10,
+    Arena = 11,
 }
 
 export enum Plane {
@@ -133,6 +134,7 @@ export enum Rarity {
 export enum TeamMode {
     Solo = 1,
     Duo = 2,
+    Trio = 3,
     Squad = 4,
 }
 
@@ -155,7 +157,7 @@ export const GameConfig = {
     // the protocol we originated from was 78
     // remember to bump this every time a serialization function is changed
     // or a definition item added, removed or moved
-    protocolVersion: 1029,
+    protocolVersion: 1030,
     Action,
     Anim,
     DamageType,
@@ -170,6 +172,7 @@ export const GameConfig = {
     TeamModeToString: {
         [TeamMode.Solo]: "solo",
         [TeamMode.Duo]: "duo",
+        [TeamMode.Trio]: "trio",
         [TeamMode.Squad]: "squad",
     },
     FactionTeam,

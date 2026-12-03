@@ -133,6 +133,7 @@ export class GameModeManager {
     }
 
     isGameStarted(): boolean {
+        if (this.game.mapName === "arena") return this.game.aliveCount === this.game.teamMode * 2;
         return this.cantDespawnAliveCount() > 1;
     }
 

@@ -3,6 +3,7 @@ import type { DeepPartial } from "../utils/util.ts";
 import type { Vec2 } from "../utils/v2.ts";
 import type { RoleDef } from "./gameObjects/roleDefs.ts";
 import type { SurfaceType } from "./mapObjectsTyping.ts";
+import { Arena } from "./maps/arenaDefs.ts";
 import { Main } from "./maps/baseDefs.ts";
 import { Beach } from "./maps/beachDefs.ts";
 import { Birthday } from "./maps/birthdayDefs.ts";
@@ -41,6 +42,7 @@ export type Atlas =
 
 const _MapDefs = {
     main: Main,
+    arena: Arena,
     main_spring: MainSpring,
     main_summer: MainSummer,
     desert: Desert,

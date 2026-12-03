@@ -197,6 +197,7 @@ export class PlayerBarn {
             joinData.quests,
         );
 
+        player.arenaSide = joinData.groupData.arenaSide;
         this.activatePlayer(player, group, team);
         player.setLoadout(
             joinData.loadout ? joinData.loadout : joinMsg.loadout,
@@ -496,6 +497,11 @@ export class PlayerBarn {
     {
         if (!this.game.isTeamMode) return undefined;
 
+        if (groupData.arenaSide !== undefined) {
+            const teammate = this.livingPlayers.find(p => p.arenaSide === groupData.arenaSide);
+            return { group: teammate?.group ?? this.addGroup(true) };
+        }
+
         let group = this.groupsByHash.get(groupData.groupHashToJoin);
         let team = this.game.map.factionMode ? this.getSmallestTeam() : undefined;
 
@@ -617,6 +623,7 @@ export class Player extends BaseGameObject {
     sentDeathEmote = false;
 
     team: Team | undefined = undefined;
+    arenaSide?: number;
     group: Group | undefined = undefined;
 
     /**
@@ -2408,6 +2415,7 @@ export class Player extends BaseGameObject {
     lastDamagedBy: Player | undefined;
 
     damage(params: DamageParams) {
+        if (this.game.mapName === "arena" && !this.game.started) return;
         if (this.debug.godMode) return;
         if (this._health < 0) this._health = 0;
         if (this.dead) return;
@@ -3107,6 +3115,7 @@ export class Player extends BaseGameObject {
     }
 
     canDespawn() {
+        if (this.game.mapName === "arena") return !this.game.started;
         // special check for 50v50
         // we dont want eg leaders to despawn a second after being promoted :p
         if (this.game.map.factionMode && this.role) return false;

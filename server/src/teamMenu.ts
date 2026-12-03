@@ -190,7 +190,7 @@ class Room {
         this.data.gameModeIdx = gameModeIdx;
 
         this.data.maxPlayers = modes[gameModeIdx].teamMode;
-        this.data.autoFill = props.autoFill;
+        this.data.autoFill = modes[gameModeIdx].mapName === "arena" || props.autoFill;
 
         // kick players that don't fit on the new max players
         while (this.players.length > this.data.maxPlayers) {

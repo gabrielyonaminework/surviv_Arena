@@ -467,7 +467,8 @@ export class TeamMenu {
 
             // Fill mode
             setButtonState(this.fillAuto, this.roomData.autoFill, this.isLeader);
-            setButtonState(this.fillNone, !this.roomData.autoFill, this.isLeader);
+            const arena = this.siteInfo.info.modes?.[this.roomData.gameModeIdx]?.mapName === "arena";
+            setButtonState(this.fillNone, !this.roomData.autoFill, this.isLeader && !arena);
             this.serverSelect.prop("disabled", !this.isLeader);
 
             // Invite link
