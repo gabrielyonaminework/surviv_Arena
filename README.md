@@ -12,9 +12,18 @@
 </div>
 <br />
 <div align="center">
-    Open-source recreation of 2D top-down battle royale surviv.io.
+    surviv_Arena: arena P2P e modos novos em cima do survev, recriação open source do surviv.io.
 </div>
 <br />
+
+## surviv_Arena
+
+surviv_Arena é um fork do [survev](https://github.com/survev/survev) com uma **arena P2P** (partidas
+curtas em mapas pequenos, hospedadas no navegador de quem cria a sala) e modos novos: Deathmatch e
+Team Deathmatch hoje, e gungame, augments, bots e campanhas no [ROADMAP.md](ROADMAP.md).
+
+O projeto é derivado do survev e continua sob a **GPL-3.0** (veja [LICENSE](LICENSE) e
+[NOTICE.md](NOTICE.md)). Para contribuir, veja [CONTRIBUTING.md](CONTRIBUTING.md) e [AGENTS.md](AGENTS.md).
 
 ## Arena mode (1v1 · 2v2 · 3v3, peer to peer)
 
