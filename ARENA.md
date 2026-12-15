@@ -1,4 +1,4 @@
-# Modo Arena (1v1 · 2v2 · 3v3 · 1v1v1, peer to peer)
+# Modo Arena (1v1 · 2v2 · 3v3 · 1v1v1 · Deathmatch · Team Deathmatch, peer to peer)
 
 Partidas curtas por rodadas em mapas pequenos. Quem cria a sala hospeda a partida no próprio
 navegador; os outros jogadores conectam direto nele via WebRTC. O servidor só é usado para os
@@ -16,6 +16,8 @@ Modos:
 - **1v1, 2v2 e 3v3**: dois times (azul e vermelho).
 - **1v1v1**: free for all com 3 jogadores (azul, vermelho e verde), cada um por si. Vence a rodada
   quem ficar vivo por último.
+- **Deathmatch** e **Team Deathmatch**: com renascimento, valem por abates (veja a seção
+  "Deathmatch e Team Deathmatch" abaixo).
 
 Regras:
 
@@ -87,6 +89,9 @@ interface ArenaRules {
     gas: boolean; // o gás começa a fechar quando a rodada começa
     roundsToWin: number; // placar da partida: rodadas para vencer
     respawn: { type: "none" } | { type: "timed"; delay: number }; // renascimento (veja abaixo)
+    spawnProtection: number; // segundos sem levar dano ao começar a rodada e a cada renascimento (0 = não)
+    killsToWin?: number; // abates para vencer; com ele o placar e a tela mostram abates
+    timeLimit?: number; // segundos; passado o tempo, `victory` é chamada a cada tick
     loadout(player, arenaPlayer): void; // o que o jogador recebe ao entrar na rodada
     victory(round: ArenaRoundView): ArenaRoundResult | undefined; // time vencedor, -1 empate
 }
@@ -100,7 +105,7 @@ interface ArenaRoundView {
 
 Os modos atuais (`ArenaModeRules`) usam `giveArenaKit` (o kit escolhido) como loadout e
 `eliminationVictory` (vence o último time vivo, empate se todos morrem juntos) como vitória, com
-gás ligado, mapa `arena`, renascimento `none` e 3 rodadas para vencer a partida.
+gás ligado, mapa `arena`, renascimento `none`, sem proteção e 3 rodadas para vencer a partida.
 
 Como criar um modo:
 
@@ -111,12 +116,14 @@ Como criar um modo:
 
 Limites e ganchos deixados para os próximos itens:
 
-- `victory` só é chamada quando um jogador morre ou sai. Uma vitória por tempo (deathmatch, M1)
-  precisa também de uma chamada em `ArenaGame.update`; `ArenaRoundView.elapsed` já existe para isso.
-- O renascimento só tem o tempo de espera. Proteção ao nascer, abates para vencer, gás e o
-  ponto de nascimento por time ficam para o modo que usar (M1), nas regras dele.
-- O placar da partida é por rodadas (`roundsToWin`). Placares por abates ficam na regra `victory`
-  (via `kills`) e, para mostrar na tela, no estado do lobby (`ArenaLobbyState.score`).
+- `victory` é chamada quando um jogador morre ou sai e, se a regra tem `timeLimit`, a cada tick
+  depois que o tempo acaba (`ArenaGame.update`). Sem `timeLimit` não há chamada por tempo.
+- O renascimento só tem o tempo de espera. O ponto de nascimento por time fica para o modo que
+  precisar. A proteção ao nascer é `spawnProtection` (veja abaixo).
+- O placar da partida é por rodadas (`roundsToWin`). Os abates de cada time chegam à tela por
+  `ArenaSession.scoreboard` (mensagem `score`, 2 vezes por segundo), só em modos com `killsToWin`.
+- Uma partida de 1 rodada (`roundsToWin: 1`) termina também em empate; os outros modos repetem a
+  rodada empatada.
 - A troca de kit (tecla K) continua valendo na próxima rodada: o `loadout` roda quando o jogador
   entra na rodada e lê o kit de `ArenaRoundPlayer.kit`. Em modo com renascimento, a troca também
   vale no próximo renascimento (o anfitrião avisa o worker, `ToWorkerMsg` `setKit`).
@@ -124,8 +131,8 @@ Limites e ganchos deixados para os próximos itens:
 ### Renascimento (`respawn: { type: "timed", delay }`)
 
 Com `respawn` diferente de `none`, quem morre volta a jogar na mesma partida, `delay` segundos
-depois, **no mesmo objeto `Player` do servidor**, sem reconectar. Nenhum modo do lobby usa isso
-ainda: o `ArenaGame` só reage à regra, e os modos novos (M1, M2) a ligam.
+depois, **no mesmo objeto `Player` do servidor**, sem reconectar. O `ArenaGame` só reage à regra;
+Deathmatch e Team Deathmatch a usam, e os modos novos (M2) a ligam.
 
 Como funciona:
 
@@ -156,6 +163,39 @@ vivo; senão continua nele e o vê voltar.
 Limites: não há contagem regressiva na tela do renascimento (o jogador vê o próprio corpo), e
 com um colega esperando para voltar o jogador não é derrubado, morre direto (a regra do grupo
 conta o colega como morto).
+
+## Deathmatch e Team Deathmatch
+
+Dois modos separados no lobby, em `ArenaModeRules` (`dm` e `tdm`), as duas regras vêm de
+`deathmatchRules`:
+
+| | Deathmatch (`dm`) | Team Deathmatch (`tdm`) |
+|---|---|---|
+| Times | cada jogador é o seu (até 4: azul, vermelho, verde, amarelo) | 2 times (azul e vermelho) |
+| Jogadores | 2 a 4 | 2 ou 3 por time, o mesmo nos dois |
+| Mapa | `arena` pequeno | `arena` grande (time de até 3) |
+
+Regras comuns (constantes `DEATHMATCH_*` em `arenaRules.ts`):
+
+- Uma rodada só (`roundsToWin: 1`): vence quem chegar a **15 abates** primeiro (`killsToWin`); se
+  os **8 minutos** (`timeLimit`) acabarem, vence quem tiver mais abates, e empate no topo é empate
+  da partida (`-1`). A regra é `killsVictory(killsToWin, timeLimit)`.
+- No Team Deathmatch os abates do time somam. Abate no próprio time não conta: colegas não se
+  causam dano e o jogo só conta abates contra outro time (`Player.kill`); suicídio também não conta.
+- Renasce **3 s** depois de morrer (`respawn: { type: "timed", delay: 3 }`), com o kit escolhido.
+- **2 s sem levar dano** quando a rodada começa (depois da contagem) e a cada renascimento
+  (`spawnProtection`, `Player.protect`). Qualquer dano é ignorado (tiro, explosão, queda no gás).
+  Para mostrar, o jogador solta as partículas azuis do efeito "last stand" que o cliente já
+  desenha (`lastStandEffect`): nenhum campo novo na rede, mas o efeito é discreto e depende do
+  traje (partículas de impulso).
+- **Sem gás** (`gas: false`).
+- Na tela: tempo restante, "FIRST TO 15" e os abates de cada time (cores dos times; "YOU" marca
+  o seu no Deathmatch). No fim, VICTORY, DEFEAT ou DRAW com o placar de abates.
+- O jogo base só esconde o "Waiting for players..." quando o gás começa; sem gás, o `ArenaUi`
+  o esconde 1 s depois do começo da rodada.
+
+Limites conhecidos: se quase todos saem no meio da partida, o jogador que fica espera o tempo
+acabar (a partida só termina por abates ou tempo); a proteção não termina ao atirar.
 
 ## Rodando localmente
 

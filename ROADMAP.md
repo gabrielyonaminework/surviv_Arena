@@ -14,6 +14,7 @@ critério de pronto. Marque `[x]` ao concluir e anote o commit.
 - [x] Q1: nome acima da cabeça com opção nas configurações (ninguém / só do time / todos, padrão todos), commit c2d086f8
 - [x] F2: estrutura de modos (`ArenaRules`: vitória, placar, renascimento, loadout, mapa e gás por modo, ver `ARENA.md`), commit 5db97a98
 - [x] F1: renascimento no mesmo `Player` dentro da partida (`respawn: { type: "timed", delay }`, ver `ARENA.md`), commits 9e74974e e 427e49ea
+- [x] M1: Deathmatch (2 a 4 jogadores) e Team Deathmatch (2 ou 3 por time) no lobby, uma rodada, 15 abates ou 8 min, renasce em 3 s, 2 s de proteção, sem gás (ver `ARENA.md`), commits 6e3c6931, 8d819e64 e f5432a18
 
 ## Fundações
 
@@ -65,6 +66,10 @@ times, os abates do time somam).
 - Depende de: F1, F2.
 - Decidido: 15 abates vencem; tempo máximo de 8 minutos; renasce após 3 s; 2 s sem levar dano ao
   nascer; o gás não fecha.
+- Decidido na implementação: partida de uma rodada só (empate no tempo encerra a partida como
+  empate); Deathmatch aceita 2 a 4 jogadores e Team Deathmatch 2 ou 3 por time (iguais); abate no
+  próprio time não conta; a proteção ao nascer aparece com as partículas azuis que o cliente já
+  tem (sem campo novo na rede); placar de abates e tempo restante no HUD.
 
 ### M2. Gungame gradual
 
