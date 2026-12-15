@@ -552,7 +552,17 @@ class WebAudioEngine {
 
         this.files[path] = { buffer: null };
 
-        fetch(path, { method: "GET" }).then((res) => res.arrayBuffer())
+        // retry when the host is rate limiting (e.g. 429 from a tunnel or CDN)
+        const fetchSound = async (attempt: number): Promise<ArrayBuffer> => {
+            const res = await fetch(path, { method: "GET" });
+            if ((res.status === 429 || res.status >= 500) && attempt < 6) {
+                await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt + Math.random() * 500));
+                return fetchSound(attempt + 1);
+            }
+            return res.arrayBuffer();
+        };
+
+        fetchSound(0)
             .then((arrayBuffer) => {
                 this.ctx.decodeAudioData(
                     arrayBuffer,

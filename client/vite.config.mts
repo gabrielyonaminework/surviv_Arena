@@ -51,6 +51,8 @@ export default defineConfig(({ mode }) => {
     const serverOptions: ServerOptions = {
         port: Config.vite.port,
         host: Config.vite.host,
+        // lets the dev server be reached through a cloudflared quick tunnel
+        allowedHosts: [".trycloudflare.com"],
         proxy: {
             // this redirects /stats to /stats/
             // because vite is cringe and does not work without trailing slashes at the end of paths 😭
