@@ -376,7 +376,7 @@ export class ArenaUi {
                 this.session?.spectate();
                 break;
             case "ready":
-                this.session?.setReady(!this.session.you?.ready);
+                this.session?.setReady(!this.session.wantsReady);
                 break;
             case "start":
                 host?.startMatch();
@@ -625,9 +625,12 @@ export class ArenaUi {
                 body +=
                     `<div class="arena-status">You are spectating · click Join on a team with a free slot to play</div>`;
             } else {
-                actions = `<button class="arena-btn ${you?.ready ? "grey" : "green"}" data-act="ready">${
-                    you?.ready ? "Not ready" : "Ready"
-                }</button>`;
+                const wants = s.wantsReady;
+                // before the channel opens the click is kept and sent once it does
+                const label = s.connecting
+                    ? (wants ? "Ready, connecting..." : "Ready (connecting...)")
+                    : (wants ? "Not ready" : "Ready");
+                actions = `<button class="arena-btn ${wants ? "grey" : "green"}" data-act="ready">${label}</button>`;
                 if (state.spectators.length < ARENA_MAX_SPECTATORS) {
                     actions += `<button class="arena-btn grey" data-act="spectate">Spectate</button>`;
                 }
