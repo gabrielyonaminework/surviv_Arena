@@ -9,6 +9,8 @@ import { type MapDefKey, MapDefs } from "../../shared/defs/mapDefs.ts";
 import { rotateLayout } from "../../shared/defs/maps/layoutHelpers.ts";
 import { TeamMode } from "../../shared/gameConfig.ts";
 import { coldet, type Collider } from "../../shared/utils/coldet.ts";
+import { math } from "../../shared/utils/math.ts";
+import { generateTerrain } from "../../shared/utils/terrainGen.ts";
 import { v2 } from "../../shared/utils/v2.ts";
 import { createGame } from "./gameTestHelpers.ts";
 import "./testHelpers.ts";
@@ -106,6 +108,17 @@ describe("Arena maps", () => {
                 return { x: Math.round(r.x * 1000) / 1000 + 0, y: Math.round(r.y * 1000) / 1000 + 0 };
             });
             expect(points(turned)).toEqual(points(spawnPoints));
+        });
+
+        test("The grass stays inside the beach on every seed (else the whole island is drawn as sand)", () => {
+            const { baseWidth, baseHeight, shoreInset, grassInset, scale, extension } = def.mapGen.map;
+            const width = baseWidth * scale.small + extension;
+            const height = baseHeight * scale.small + extension;
+            for (let seed = 1; seed <= 200; seed++) {
+                const { shore, grass } = generateTerrain(width, height, shoreInset, grassInset, [], seed * 7919);
+                const outside = grass.filter((p) => !math.pointInsidePolygon(p, shore));
+                expect(outside.length, `seed ${seed * 7919}`).toBe(0);
+            }
         });
 
         test("Every item of the layout is on the map, and inside the playable area", () => {

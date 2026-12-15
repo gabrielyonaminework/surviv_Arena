@@ -9,8 +9,8 @@ const item = (type: string, x: number, y: number, ori = 0): MapLayoutItem => ({ 
 /**
  * One side of the courtyard. The map is this side four times, each turned a quarter around the
  * center, so every corner is the same fight. Containers in the middle of each edge, sandbags that
- * shelter each corner, a pair of crates and a rock between the corner and the middle, and an arm
- * of the pinwheel of containers around the center.
+ * shelter each corner, a pair of crates, a rock, a hedgehog and a woodpile between the corner and
+ * the middle, bushes to hide in, and an arm of the pinwheel of containers around the center.
  */
 const side: MapLayoutItem[] = [
     // edge of the map
@@ -24,6 +24,11 @@ const side: MapLayoutItem[] = [
     item("barrel_01", -19.7, -24.2),
     item("stone_03", -12, -32),
     item("hedgehog_01", -30, -12),
+    item("woodpile_01", -34, -20),
+    // bushes to hide in, next to the crates and by the edge container
+    item("bush_01", -26, -8),
+    item("bush_01", -8, -26),
+    item("bush_01", -12, -38),
     // the pinwheel around the center: every arm leaves the center free
     item("container_01", 6, -10, 0),
 ];
@@ -41,7 +46,8 @@ export const PatioQuadrado = util.mergeDeep(
     {
         desc: { name: "Patio Quadrado", buttonText: "patio quadrado" },
         mapGen: {
-            map: { baseWidth: 100, baseHeight: 100 },
+            // a beach of 12 and a grass border of 12 (the same 24 of the arena): with 18 and 6 the grass outline crosses the shore on most seeds and the client draws the whole island as sand
+            map: { baseWidth: 100, baseHeight: 100, shoreInset: 12, grassInset: 12 },
             densitySpawns: [{}],
             fixedSpawns: [{}],
             layout: PatioQuadradoLayout,
