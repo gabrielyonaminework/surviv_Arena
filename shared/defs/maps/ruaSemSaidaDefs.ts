@@ -44,7 +44,8 @@ export const RuaSemSaida = util.mergeDeep(
     {
         desc: { name: "Rua Sem Saida", buttonText: "rua sem saida" },
         mapGen: {
-            map: { baseWidth: 150, baseHeight: 130 },
+            // same beach and grass border as the Patio Quadrado (see there)
+            map: { baseWidth: 150, baseHeight: 130, shoreInset: 12, grassInset: 12 },
             // a light random fill around the fixed objects: a few trees, bushes, rocks and boxes
             densitySpawns: [{ tree_01: 80, bush_01: 120, stone_01: 40, crate_01: 20, barrel_01: 15 }],
             fixedSpawns: [{}],
