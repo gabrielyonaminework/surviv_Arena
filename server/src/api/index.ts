@@ -232,6 +232,14 @@ const honoServer = serve({
 });
 injectWebSocket(honoServer);
 
+server.startHosting();
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, () => {
+        // removes the router port mapping (if on) before leaving
+        void server.stopHosting().finally(() => process.exit(0));
+    });
+}
+
 // run clean up scripts every midnight
 new Cron("0 0 * * *", async () => {
     try {

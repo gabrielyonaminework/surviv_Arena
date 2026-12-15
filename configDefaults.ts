@@ -68,5 +68,24 @@ export function getDefaultConfig(isProduction: boolean): ConfigType {
             allowMockAccount: isDev,
         },
         defaultItems: {},
+        arenaAutoPublicUrl: {
+            enabled: false,
+            port: 3000,
+            protocol: "http",
+            intervalSeconds: 300,
+            timeoutMs: 3000,
+            services: [
+                "https://api.ipify.org",
+                "https://checkip.amazonaws.com",
+                "https://ipv4.icanhazip.com",
+            ],
+        },
+        arenaUpnp: {
+            enabled: false,
+            externalPort: 3000,
+            internalPort: 3000,
+            leaseSeconds: 43200,
+            timeoutMs: 3000,
+        },
     };
 }
