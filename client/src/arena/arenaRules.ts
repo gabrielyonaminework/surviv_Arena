@@ -6,10 +6,11 @@
  * Kept free of DOM / node imports so the host worker and the session can both import it.
  */
 
+import type { StageData } from "../../../server/src/game/objects/gas.ts";
 import type { Player } from "../../../server/src/game/objects/player.ts";
 import type { MapDefKey } from "../../../shared/defs/mapDefs.ts";
 import { GameObjectDefs } from "../../../shared/defs/register.ts";
-import { GameConfig } from "../../../shared/gameConfig.ts";
+import { GameConfig, GasMode } from "../../../shared/gameConfig.ts";
 import {
     ARENA_ROUNDS_TO_WIN,
     type ArenaMode,
@@ -31,6 +32,28 @@ export interface ArenaRoundView {
     kills: number[];
     /** seconds since the round started (after the countdown) */
     elapsed: number;
+    /** teams still fighting in the overtime, undefined while it has not started */
+    overtime?: ArenaTeam[];
+}
+
+/** What `victory` answers when the tie at the top goes on: only `overtime` teams stay in the round */
+export interface ArenaOvertimeStart {
+    overtime: ArenaTeam[];
+}
+
+/** The answer of a victory rule: the winning team, -1 for a draw, an overtime or undefined to go on */
+export type ArenaVerdict = ArenaRoundResult | ArenaOvertimeStart | undefined;
+
+/**
+ * Overtime, read by `ArenaGame` when `victory` answers with an `ArenaOvertimeStart`:
+ * - only the teams of the tie stay in the round, the others watch it
+ * - nobody respawns: the tied players that were waiting come back one last time, and all of them
+ *   start with full health and the loadout
+ * - the gas starts closing with `gasStages` (they replace the stages of the map)
+ * - the round goes on to `victory` with `ArenaRoundView.overtime` set: the last team alive wins
+ */
+export interface ArenaOvertime {
+    gasStages: StageData[];
 }
 
 /**
@@ -70,11 +93,13 @@ export interface ArenaRules {
      * (a respawn, a level up) needs to hand it out.
      */
     loadout: (player: Player, arenaPlayer: ArenaRoundPlayer) => void;
+    /** what happens when `victory` answers with an overtime. undefined: the mode has none */
+    overtime?: ArenaOvertime;
     /**
      * Victory rule, asked every time a player dies or leaves. Returns the winning team, -1 for
-     * a draw, or undefined to keep the round going.
+     * a draw, an overtime (see `overtime`) or undefined to keep the round going.
      */
-    victory: (round: ArenaRoundView) => ArenaRoundResult | undefined;
+    victory: (round: ArenaRoundView) => ArenaVerdict;
 }
 
 /** Kills a team needs to win a deathmatch */
@@ -85,6 +110,20 @@ export const DEATHMATCH_TIME_LIMIT = 8 * 60;
 export const DEATHMATCH_RESPAWN_DELAY = 3;
 /** Seconds without taking damage when a deathmatch player spawns */
 export const DEATHMATCH_SPAWN_PROTECTION = 2;
+
+/**
+ * Gas of the deathmatch overtime, about 60 s from the start to the last circle (the sum of the
+ * durations). `rad` is a fraction of the map size, `damage` is per gas tick. Adjust here.
+ * A waiting stage only shows the next circle, the moving one after it closes to it.
+ */
+export const DEATHMATCH_OVERTIME_GAS: StageData[] = [
+    { mode: GasMode.Waiting, duration: 5, rad: 0.3, damage: 4 },
+    { mode: GasMode.Moving, duration: 20, rad: 0.3, damage: 4 },
+    { mode: GasMode.Waiting, duration: 5, rad: 0.12, damage: 8 },
+    { mode: GasMode.Moving, duration: 15, rad: 0.12, damage: 8 },
+    { mode: GasMode.Waiting, duration: 3, rad: 0, damage: 14 },
+    { mode: GasMode.Moving, duration: 12, rad: 0, damage: 20 },
+];
 
 /** Gives the kit picked by the player: weapons, armor, backpack, scope, items and ammo */
 export function giveArenaKit(player: Player, arenaPlayer: ArenaRoundPlayer) {
@@ -137,16 +176,21 @@ export function eliminationVictory(round: ArenaRoundView): ArenaRoundResult | un
 
 /**
  * The first team to reach `killsToWin` kills wins. When the time is up, the team with the most
- * kills wins, and a tie at the top is a draw (-1). Kills against the own team do not count
- * (see `Player.kill`), so `round.kills` already has only kills against other teams.
+ * kills wins. A tie at the top is a draw (-1), or with `overtime` goes on to the overtime of the
+ * tied teams, where only surviving counts: the last team alive wins and the kills do not decide
+ * anymore. Kills against the own team do not count (see `Player.kill`), so `round.kills`
+ * already has only kills against other teams.
  */
-export function killsVictory(killsToWin: number, timeLimit: number) {
-    return (round: ArenaRoundView): ArenaRoundResult | undefined => {
+export function killsVictory(killsToWin: number, timeLimit: number, overtime = false) {
+    return (round: ArenaRoundView): ArenaVerdict => {
+        if (round.overtime) return eliminationVictory(round);
+
         const best = Math.max(...round.kills);
         if (best < killsToWin && round.elapsed < timeLimit) return undefined;
 
         const leaders = round.kills.flatMap((k, team) => (k === best ? [team] : []));
-        return leaders.length === 1 ? leaders[0] : -1;
+        if (leaders.length === 1) return leaders[0];
+        return overtime ? { overtime: leaders } : -1;
     };
 }
 
@@ -165,7 +209,7 @@ function classicRules(mode: ArenaMode): ArenaRules {
     };
 }
 
-/** Deathmatch and Team Deathmatch: a single round, respawn, no gas, the kills decide */
+/** Deathmatch and Team Deathmatch: a single round, respawn, no gas, the kills decide, a tie goes to overtime */
 function deathmatchRules(mode: ArenaMode): ArenaRules {
     return {
         ...classicRules(mode),
@@ -175,7 +219,8 @@ function deathmatchRules(mode: ArenaMode): ArenaRules {
         spawnProtection: DEATHMATCH_SPAWN_PROTECTION,
         killsToWin: DEATHMATCH_KILLS_TO_WIN,
         timeLimit: DEATHMATCH_TIME_LIMIT,
-        victory: killsVictory(DEATHMATCH_KILLS_TO_WIN, DEATHMATCH_TIME_LIMIT),
+        overtime: { gasStages: DEATHMATCH_OVERTIME_GAS },
+        victory: killsVictory(DEATHMATCH_KILLS_TO_WIN, DEATHMATCH_TIME_LIMIT, true),
     };
 }
 

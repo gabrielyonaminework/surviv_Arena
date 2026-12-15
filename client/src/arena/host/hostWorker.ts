@@ -61,7 +61,10 @@ const sockets = new Map<number, WorkerSocket>();
 function postScore() {
     if (!game || game.rules.killsToWin === undefined) return;
     const { kills, elapsed } = game.roundView();
-    post({ t: "score", score: { round: game.round, kills, elapsed: Math.floor(elapsed) } });
+    post({
+        t: "score",
+        score: { round: game.round, kills, elapsed: Math.floor(elapsed), overtime: game.overtime },
+    });
 }
 
 function stopGame() {

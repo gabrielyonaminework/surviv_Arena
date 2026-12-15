@@ -663,7 +663,9 @@ export class ArenaUi {
 
         const rules = getArenaRules(state.mode);
         const goal = rules.killsToWin !== undefined
-            ? `first to ${rules.killsToWin} kills, or most kills after ${formatTime(rules.timeLimit ?? 0)}`
+            ? `first to ${rules.killsToWin} kills, or most kills after ${formatTime(rules.timeLimit ?? 0)}${
+                rules.overtime ? " (a tie goes to overtime)" : ""
+            }`
             : `first to ${rules.roundsToWin} rounds wins`;
         const roomCode = state.room
             ? `<div class="arena-code" data-act="copy-code" title="Click to copy the invite link">${
@@ -728,11 +730,14 @@ export class ArenaUi {
         };
         const rules = getArenaRules(state.mode);
         // deathmatch: the time left and the kills to win instead of the round
-        const label = rules.killsToWin !== undefined
-            ? `${
+        // the overtime shows OVERTIME instead of the time left: only surviving decides it
+        const label = rules.killsToWin === undefined
+            ? `ROUND ${state.round}`
+            : killBoard(state, board)?.overtime
+            ? `<b style="color:#ff6a4d">OVERTIME</b> · LAST ALIVE`
+            : `${
                 formatTime((rules.timeLimit ?? 0) - (killBoard(state, board)?.elapsed ?? 0))
-            } · FIRST TO ${rules.killsToWin}`
-            : `ROUND ${state.round}`;
+            } · FIRST TO ${rules.killsToWin}`;
         const round = `<span class="round">${label}${
             you
                 ? ` · <span class="you" style="color:${TEAM_COLORS[you.team]}">${
@@ -761,7 +766,8 @@ export class ArenaUi {
             const w = state.winner ?? 0;
             // spectators have no team, they just see who won
             const title = w === -1 ? "DRAW" : !you ? "MATCH OVER" : you.team === w ? "VICTORY" : "DEFEAT";
-            const result = w === -1 ? "Tied on kills" : `${teamLabel(state, w)} wins`;
+            const tie = killBoard(state, board)?.overtime ? "Nobody survived the overtime" : "Tied on kills";
+            const result = w === -1 ? tie : `${teamLabel(state, w)} wins`;
             banner = `<div class="arena-banner">
                 <div class="big" style="${w === -1 ? "" : `color:${TEAM_COLORS[w]}`}">${title}</div>
                 <div class="small">${result} · ${scoreLine(state, board)}</div>

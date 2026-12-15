@@ -15,7 +15,8 @@ O primeiro modo com renascimento precisava de regras de vitória, tempo e prote�
 - Renasce **3 s** depois de morrer.
 - **2 s sem levar dano** ao nascer.
 - **Sem gás**.
-- Empate no tempo encerra a partida como empate (partida de uma rodada só).
+- Empate no tempo encerrava a partida como empate (partida de uma rodada só). Substituída pela
+  [0005](0005-deathmatch-overtime.md): o empate no tempo vai para overtime.
 
 ## Consequências
 

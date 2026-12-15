@@ -4,7 +4,7 @@ import type { Player } from "../../../../server/src/game/objects/player.ts";
 import { GameConfig, TeamMode } from "../../../../shared/gameConfig.ts";
 import { util } from "../../../../shared/utils/util.ts";
 import { v2, type Vec2 } from "../../../../shared/utils/v2.ts";
-import type { ArenaRoundView, ArenaRules } from "../arenaRules.ts";
+import type { ArenaOvertime, ArenaRoundView, ArenaRules } from "../arenaRules.ts";
 import { ARENA_ROUND_COUNTDOWN, type ArenaRoundPlayer, type ArenaRoundResult, type ArenaTeam } from "../arenaTypes.ts";
 
 /** Teams of 1 are every player for itself, and the map grows with the team size */
@@ -44,6 +44,13 @@ export class ArenaGame extends Game {
 
     /** dead players waiting to come back, with the `startedTime` they come back at */
     private _respawnAt = new Map<Player, number>();
+
+    /** true while the game updates its objects (the deaths of the tick are being counted) */
+    private _updating = false;
+    /** teams that still fight in the overtime, undefined while it has not started */
+    private _overtimeTeams?: ArenaTeam[];
+    /** players out of the overtime: dead for good, without game over message, watching the others */
+    private _watchers = new Set<Player>();
 
     /** spectator tokens waiting for a living player to follow */
     private _pendingSpectators = new Set<string>();
@@ -178,11 +185,75 @@ export class ArenaGame extends Game {
      */
     override willRespawn(player: Player) {
         const respawn = this.rules.respawn;
-        if (respawn.type === "none" || this.over) return false;
-        if (!this._slotByPlayer.has(player) || player.disconnected) return false;
+        if (this.over || !this._slotByPlayer.has(player) || player.disconnected) return false;
 
+        // overtime: nobody comes back, the dead watch the others instead of getting the end screen
+        if (this._overtimeTeams) {
+            this._watchers.add(player);
+            return true;
+        }
+
+        if (respawn.type === "none") return false;
         this._respawnAt.set(player, this.startedTime + respawn.delay);
         return true;
+    }
+
+    /** True once the time ran out with a tie at the top and the overtime started */
+    get overtime() {
+        return this._overtimeTeams !== undefined;
+    }
+
+    /**
+     * Overtime (see `ArenaOvertime`): the gas starts closing, the tied teams get everyone back
+     * with full health and the loadout, and everybody else leaves the round to watch it.
+     */
+    private _startOvertime(teams: ArenaTeam[], overtime: ArenaOvertime) {
+        this._overtimeTeams = teams;
+        const fights = (player: Player) => teams.includes(this.getArenaTeam(player) as ArenaTeam);
+
+        // before anybody comes back, so they come back inside the first safe zone
+        this.gas.startWith(overtime.gasStages);
+
+        const players = this.playerBarn.players.filter((p) => {
+            return this._slotByPlayer.has(p) && !p.disconnected;
+        });
+
+        // the ones that stay first: every death asks `victory`, which must see them all alive
+        for (const player of players.filter(fights)) {
+            const arenaPlayer = this.arenaPlayers[this._slotByPlayer.get(player)!];
+            if (player.dead) {
+                // their last respawn
+                this._respawnAt.delete(player);
+                player.respawn(this._getRespawnPos(player, arenaPlayer.team));
+            } else if (player.downed) {
+                // same as being revived
+                player.downed = false;
+                player.downedBy = undefined;
+                player.downedDamageTicker = 0;
+                player.wearingPan = false;
+            }
+            player.health = GameConfig.player.health;
+            this.rules.loadout(player, arenaPlayer);
+            player.setDirty();
+            player.setGroupStatuses();
+        }
+
+        for (const player of players.filter((p) => !fights(p))) {
+            // the dead that wait for a respawn are out too
+            this._respawnAt.delete(player);
+            if (player.dead) this._watchers.add(player);
+            else player.kill({ damageType: GameConfig.DamageType.Gas, dir: v2.create(0, 1) });
+        }
+    }
+
+    /** The ones out of the overtime follow a player still fighting, the game switches the target when it dies */
+    private _updateWatchers() {
+        for (const player of this._watchers) {
+            const client = player.client;
+            if (client.spectating || player.disconnected) continue;
+            const target = client.getNewPlayerToSpectate() as Player | undefined;
+            if (target) client.spectating = target;
+        }
     }
 
     /**
@@ -283,12 +354,20 @@ export class ArenaGame extends Game {
             this._freezePlayers();
         }
 
-        super.update(dt);
+        this._updating = true;
+        try {
+            super.update(dt);
+        } finally {
+            this._updating = false;
+        }
         this._updateRespawns();
+        this._updateWatchers();
 
-        // the time limit ends the round without anyone dying, so the victory rule is asked here
+        // the time limit ends the round without anyone dying, so the victory rule is asked here.
+        // The overtime is decided here too, once per tick (see `checkGameOver`)
         const limit = this.rules.timeLimit;
-        if (limit !== undefined && this.started && this.startedTime >= limit) this.checkGameOver();
+        const timeIsUp = limit !== undefined && this.startedTime >= limit;
+        if (this.started && (timeIsUp || this.overtime)) this.checkGameOver();
     }
 
     private _protectAll() {
@@ -312,15 +391,34 @@ export class ArenaGame extends Game {
             if (team !== undefined) kills[team] += player.kills;
         }
 
-        return { aliveTeams: [...aliveTeams], kills, elapsed: this.startedTime };
+        return {
+            aliveTeams: [...aliveTeams],
+            kills,
+            elapsed: this.startedTime,
+            overtime: this._overtimeTeams,
+        };
     }
 
     // called by the game when a player dies or leaves, and by update() once `timeLimit` is over
     override checkGameOver() {
         if (this.over || !this.started) return;
+        // overtime: the deaths of a tick are all counted before deciding, so the ones that die
+        // in the same tick (the gas) end it in a draw instead of the last one in the list winning
+        if (this._updating && this._overtimeTeams) return;
 
-        const winner = this.rules.victory(this.roundView());
-        if (winner === undefined) return;
+        let winner = this.rules.victory(this.roundView());
+        if (typeof winner === "object") {
+            // a rule without overtime, or asking for it twice, cannot break the tie: a draw
+            if (!this.rules.overtime || this._overtimeTeams) {
+                winner = -1;
+            } else {
+                this._startOvertime(winner.overtime, this.rules.overtime);
+                // the overtime may already have a winner (the tied teams left, died together)
+                if (this.over) return;
+                winner = this.rules.victory(this.roundView());
+            }
+        }
+        if (typeof winner === "object" || winner === undefined) return;
 
         this.over = true;
 

@@ -4,7 +4,7 @@ import { util } from "../../../../shared/utils/util.ts";
 import { v2, type Vec2 } from "../../../../shared/utils/v2.ts";
 import type { Game } from "../game.ts";
 
-interface StageData {
+export interface StageData {
     mode: GasMode;
     duration: number;
     rad: number;
@@ -210,6 +210,9 @@ export class Gas {
     private _damageTicker = 0;
     private _running = false;
 
+    /** Stages that replace the ones of the map, see `startWith` */
+    private _stages?: StageData[];
+
     doDamage = false;
 
     mapSize: number;
@@ -317,8 +320,18 @@ export class Gas {
         this.game.updateData();
     }
 
+    /**
+     * Starts closing from the first of `stages`, which replace the stages of the map from now on.
+     * Used by the P2P arena overtime, for a gas that was off until then.
+     */
+    startWith(stages: StageData[]) {
+        this._stages = stages;
+        this.stage = -1;
+        this.advanceGasStage();
+    }
+
     private _getStageData() {
-        const stages = this.game.map.mapDef.gameConfig.gasStages ?? GasStages;
+        const stages = this._stages ?? this.game.map.mapDef.gameConfig.gasStages ?? GasStages;
         return stages[this.stage];
     }
 
