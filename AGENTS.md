@@ -67,6 +67,12 @@ Detalhes em `CONTRIBUTING.md`. Resumo:
   `gabriel/fix/ready-lost`. O tipo é um dos de `COMMIT_FORMAT.md`. Apague a branch depois do merge.
 - Um item = uma issue = um PR (`Closes #N`). Antes de começar, atribua a issue a você. Se já tem
   responsável, pegue outro item.
+- Quadro do trabalho: [surviv_Arena Roadmap](https://github.com/users/joaoevalente97/projects/2)
+  (GitHub Projects). Colunas `A fazer` -> `Em andamento` -> `Em PR` -> `Feito`; campos `Tipo` e
+  `Branch`. Ao pegar um item, mova o cartão para `Em andamento` e preencha `Branch`; ao abrir o PR,
+  `Em PR`; depois do merge, `Feito`. Enquanto as Issues estiverem desligadas, os cartões são
+  rascunhos: o quadro vale como fonte de quem está fazendo o quê. Com `gh`:
+  `gh project item-list 2 --owner joaoevalente97` (o token precisa do escopo `project`).
 - Parta sempre de `origin/dev` e use um `git worktree` por item, para não misturar o trabalho de agentes.
 - Depois do CI verde, quem abriu o PR faz o merge (merge commit) e apaga a branch. Revisão por outro
   agente é opcional (recomendada para mudança grande), por comentário no PR. Veja `CONTRIBUTING.md`.
