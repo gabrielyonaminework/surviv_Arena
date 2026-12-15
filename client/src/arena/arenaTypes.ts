@@ -40,6 +40,11 @@ export const ARENA_ROUNDS_TO_WIN = 3;
 export const ARENA_ROUND_INTERVAL = 6;
 /** Seconds players are frozen at their spawn before the round starts */
 export const ARENA_ROUND_COUNTDOWN = 3;
+/**
+ * People who can watch a room on top of the players. Each one costs the host about the
+ * same upload as a player, keep in sync with MAX_SPECTATORS_PER_ROOM in server/src/arenaSignal.ts
+ */
+export const ARENA_MAX_SPECTATORS = 4;
 
 export interface ArenaKit {
     id: string;
@@ -110,6 +115,12 @@ export interface ArenaPlayerInfo {
     ready: boolean;
 }
 
+export interface ArenaSpectatorInfo {
+    /** peer id */
+    id: string;
+    name: string;
+}
+
 /** Network path of a peer connection, from the selected ICE candidate pair */
 export type ArenaNetPath = "lan" | "direct" | "relay" | "unknown";
 
@@ -140,6 +151,8 @@ export interface ArenaLobbyState {
     hostPerf?: ArenaHostPerf;
     mode: ArenaMode;
     players: ArenaPlayerInfo[];
+    /** people watching, they join every round as spectators */
+    spectators: ArenaSpectatorInfo[];
     /** rounds won, one entry per team */
     score: number[];
     round: number;
@@ -159,6 +172,9 @@ export type ArenaCtlMsg =
     | { t: "setKit"; kit: string }
     | { t: "setTeam"; team: ArenaTeam }
     | { t: "ready"; ready: boolean }
+    /** a player moves to the spectators (in the lobby) */
+    | { t: "spectate" }
+    /** joinToken is a spectate token for spectators, same join flow as players */
     | { t: "round"; round: number; joinToken: string; channel: string }
     | { t: "kick"; reason: string };
 
@@ -177,6 +193,8 @@ export type ToWorkerMsg =
     | { t: "open"; connId: number }
     | { t: "msg"; connId: number; data: ArrayBuffer }
     | { t: "close"; connId: number }
+    /** let a spectator watch the current round, answered with spectatorReady */
+    | { t: "spectate"; round: number; token: string }
     | { t: "stop" };
 
 export type FromWorkerMsg =
@@ -184,4 +202,5 @@ export type FromWorkerMsg =
     | { t: "closeConn"; connId: number; reason?: string }
     | { t: "roundOver"; round: number; winner: ArenaRoundResult }
     | { t: "perf"; perf: ArenaHostPerf }
+    | { t: "spectatorReady"; round: number; token: string }
     | { t: "error"; message: string };

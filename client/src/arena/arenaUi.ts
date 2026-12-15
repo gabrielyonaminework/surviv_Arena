@@ -2,6 +2,7 @@ import type { Connection } from "../../../shared/net/connection.ts";
 import { formatNet, NetPathLabels } from "./arenaNetStats.ts";
 import { ArenaGuestSession, ArenaHostSession, type ArenaSession } from "./arenaSession.ts";
 import {
+    ARENA_MAX_SPECTATORS,
     ARENA_ROUND_INTERVAL,
     ARENA_ROUNDS_TO_WIN,
     ArenaKits,
@@ -56,6 +57,10 @@ const CSS = `
 #arena-root .arena-player.you { outline: 1px solid #ffd54a; }
 #arena-root .arena-player .kit { color: #aaa; font-size: 12px; }
 #arena-root .arena-empty { color: #777; font-style: italic; padding: 5px 6px; font-size: 14px; }
+#arena-root .arena-specs { margin: 4px 0 10px; font-size: 14px; color: #ccc; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+#arena-root .arena-spec { background: rgba(0,0,0,0.35); border-radius: 4px; padding: 3px 8px; }
+#arena-root .arena-spec.you { outline: 1px solid #ffd54a; }
+#arena-root .arena-spec .net { color: #8fd18f; font-size: 12px; }
 #arena-root .arena-status { text-align: center; color: #ffd54a; min-height: 20px; margin: 6px 0; }
 #arena-root .arena-error { text-align: center; color: #ff7a7a; margin: 8px 0; }
 #arena-root .arena-hud { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.5); border-radius: 5px; padding: 4px 14px; font-size: 20px; font-weight: bold; display: flex; gap: 12px; align-items: center; white-space: nowrap; }
@@ -307,6 +312,9 @@ export class ArenaUi {
             case "move":
                 host?.movePlayer(arg, Number(target.dataset.team));
                 break;
+            case "spectate":
+                this.session?.spectate();
+                break;
             case "ready":
                 this.session?.setReady(!this.session.you?.ready);
                 break;
@@ -419,7 +427,7 @@ export class ArenaUi {
                 Math.round(perf.tps)
             } tps`]
             : [];
-        for (const p of s.state.players) {
+        for (const p of [...s.state.players, ...(s.state.spectators ?? [])]) {
             if (p.id === "host") continue;
             const n = s.state.net?.[p.id];
             if (n) parts.push(`${p.name} ${formatNet(n)} ↑${n.txKBps} kB/s`);
@@ -488,7 +496,9 @@ export class ArenaUi {
         }
 
         const you = s.you;
-        const join = canEdit && you && you.team !== team && players.length < size
+        // players switch teams, spectators take a free slot
+        const canJoin = you ? you.team !== team : s.isSpectator;
+        const join = canEdit && canJoin && players.length < size
             ? `<button class="arena-btn small" data-act="team" data-arg="${team}">Join</button>`
             : "";
 
@@ -498,6 +508,16 @@ export class ArenaUi {
         }</span>${join}</h3>
             ${rows}
         </div>`;
+    }
+
+    private renderSpectators(s: ArenaSession) {
+        const specs = s.state.spectators ?? [];
+        if (specs.length === 0) return "";
+        const rows = specs.map((spec) => {
+            return `<span class="arena-spec ${spec.id === s.youId ? "you" : ""}">👁 ${esc(spec.name)}
+                <span class="net" data-net="${esc(spec.id)}"></span></span>`;
+        }).join("");
+        return `<div class="arena-specs"><b>Spectators ${specs.length}/${ARENA_MAX_SPECTATORS}</b> ${rows}</div>`;
     }
 
     private renderLobby(s: ArenaSession, countdown: number) {
@@ -525,14 +545,22 @@ export class ArenaUi {
                     can === true ? "" : "disabled"
                 }>Start match</button>`;
                 if (can !== true) body += `<div class="arena-status">${esc(can)}</div>`;
+            } else if (s.isSpectator) {
+                body +=
+                    `<div class="arena-status">You are spectating · click Join on a team with a free slot to play</div>`;
             } else {
                 actions = `<button class="arena-btn ${you?.ready ? "grey" : "green"}" data-act="ready">${
                     you?.ready ? "Not ready" : "Ready"
                 }</button>`;
+                if (state.spectators.length < ARENA_MAX_SPECTATORS) {
+                    actions += `<button class="arena-btn grey" data-act="spectate">Spectate</button>`;
+                }
             }
         } else if (state.phase === "playing") {
             title = `ROUND ${state.round}`;
-            body = `<div class="arena-status">Round in progress, wait for the next one…</div>`;
+            body = s.isSpectator
+                ? `<div class="arena-status">Joining the round as a spectator…</div>`
+                : `<div class="arena-status">Round in progress, wait for the next one…</div>`;
         } else if (state.phase === "intermission") {
             title = `ROUND ${state.round} OVER`;
             body = `<div class="arena-status">${this.roundResultText(state)} · next round in ${countdown}s</div>`;
@@ -562,6 +590,7 @@ export class ArenaUi {
             ${this.status ? `<div class="arena-status">${esc(this.status)}</div>` : ""}
             ${body}
             <div class="arena-teams">${teamIndexes(state).map((team) => this.renderTeam(s, team)).join("")}</div>
+            ${this.renderSpectators(s)}
             <div class="arena-row">${actions}<button class="arena-btn red" data-act="leave">Leave room</button></div>
         </div></div>`;
     }
@@ -598,9 +627,10 @@ export class ArenaUi {
             </div>`;
         } else if (state.phase === "finished") {
             const w = state.winner ?? 0;
-            const won = you?.team === w;
+            // spectators have no team, they just see who won
+            const title = !you ? "MATCH OVER" : you.team === w ? "VICTORY" : "DEFEAT";
             banner = `<div class="arena-banner">
-                <div class="big" style="color:${TEAM_COLORS[w]}">${won ? "VICTORY" : "DEFEAT"}</div>
+                <div class="big" style="color:${TEAM_COLORS[w]}">${title}</div>
                 <div class="small">${teamLabel(state, w)} wins · ${scoreLine(state)}</div>
                 <div class="arena-row"><button class="arena-btn small" data-act="quit-round">Continue</button></div>
             </div>`;

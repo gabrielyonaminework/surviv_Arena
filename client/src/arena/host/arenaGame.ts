@@ -49,6 +49,11 @@ export class ArenaGame extends Game {
     countdown = -1;
     private _roundOverSent = false;
 
+    /** spectator tokens waiting for a living player to follow */
+    private _pendingSpectators = new Set<string>();
+    /** called when a spectator token becomes usable, so the host can hand it out */
+    onSpectatorReady: (token: string) => void = () => {};
+
     constructor(
         id: string,
         mode: ArenaMode,
@@ -108,6 +113,32 @@ export class ArenaGame extends Game {
 
         this._moveToTeamSpawn(player, arenaPlayer.team);
         this._giveKit(player, arenaPlayer.kit);
+        this._registerPendingSpectators();
+    }
+
+    /**
+     * Lets someone watch the round. A spectate token must point to a living player, so the
+     * token is only registered (and onSpectatorReady called) once a player is in the game.
+     * The game then moves the spectator to another player when the one it follows dies.
+     */
+    addSpectator(token: string) {
+        this._pendingSpectators.add(token);
+        this._registerPendingSpectators();
+    }
+
+    private _registerPendingSpectators() {
+        if (this._pendingSpectators.size === 0 || this.over) return;
+        const target = this.playerBarn.livingPlayers.find((p) => !p.dead && !p.disconnected);
+        if (!target) return;
+        for (const token of this._pendingSpectators) {
+            this.addSpectateToken(token, {
+                playerId: target.__id,
+                specAnon: false,
+                noSpecCooldown: true,
+            });
+            this.onSpectatorReady(token);
+        }
+        this._pendingSpectators.clear();
     }
 
     private _getTeamSpawnCenter(team: ArenaTeam): Vec2 {

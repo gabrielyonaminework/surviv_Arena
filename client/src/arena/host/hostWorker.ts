@@ -79,6 +79,13 @@ self.onmessage = (e: MessageEvent<ToWorkerMsg>) => {
                         post({ t: "roundOver", round, winner });
                     },
                 );
+                game.onSpectatorReady = (token) => {
+                    post({ t: "spectatorReady", round, token });
+                };
+                break;
+            }
+            case "spectate": {
+                if (game && game.round === msg.round) game.addSpectator(msg.token);
                 break;
             }
             case "open": {

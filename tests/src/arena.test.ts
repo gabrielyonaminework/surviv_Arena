@@ -101,6 +101,53 @@ describe("Arena game", () => {
         expect(b.invManager.get("12gauge")).toBeGreaterThan(0);
     });
 
+    test("Spectators wait for a player, then watch without taking a slot", () => {
+        const { game, players } = createArena("1v1");
+        const ready: string[] = [];
+        game.onSpectatorReady = (token) => ready.push(token);
+
+        // nobody to follow yet, the token isn't usable
+        game.addSpectator("spec-token");
+        expect(ready).toEqual([]);
+        expect(game.joinTokens.has("spec-token")).toBe(false);
+
+        const [a, b] = joinAll(game, players);
+        expect(ready).toEqual(["spec-token"]);
+
+        const joinMsg = new net.JoinMsg();
+        joinMsg.protocol = GameConfig.protocolVersion;
+        joinMsg.joinToken = "spec-token";
+        joinMsg.name = "watcher";
+        const stream = new net.MsgStream(new ArrayBuffer(8192));
+        stream.serializeMsg(net.MsgType.Join, joinMsg);
+        const buf = stream.getBuffer();
+        const socket = new NoOpSocket<Client>();
+        game.clientBarn.handleMsg(buf.buffer.slice(0, buf.byteLength), socket);
+
+        const spectator = game.clientBarn.clients.find((c) => c.socket === socket);
+        expect(socket.closed()).toBe(false);
+        expect(spectator?.player).toBeUndefined();
+        expect([a, b]).toContain(spectator?.spectating);
+        expect(game.playerBarn.players.length).toBe(2);
+
+        // the round still ends when a team is eliminated
+        game.step(ARENA_ROUND_COUNTDOWN + 0.5);
+        const followed = spectator!.spectating!;
+        kill(followed, followed === a ? b : a);
+        game.step(0.1);
+        expect(game.over).toBe(true);
+    });
+
+    test("Spectators joining later get a token right away", () => {
+        const { game, players } = createArena("1v1");
+        joinAll(game, players);
+        const ready: string[] = [];
+        game.onSpectatorReady = (token) => ready.push(token);
+        game.addSpectator("late-token");
+        expect(ready).toEqual(["late-token"]);
+        expect(game.joinTokens.get("late-token")?.type).toBe("spectate");
+    });
+
     test("Teams spawn on opposite sides", () => {
         const { game, players } = createArena("3v3");
         const joined = joinAll(game, players);

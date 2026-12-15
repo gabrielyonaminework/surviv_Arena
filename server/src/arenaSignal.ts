@@ -26,7 +26,12 @@ import { HTTPRateLimit, WebSocketRateLimit } from "./utils/rateLimit.ts";
  *    { t: "error", error }               room_not_found | room_full | invalid_msg
  */
 
-const MAX_PEERS_PER_ROOM = 6;
+/** biggest arena mode (3v3) */
+const MAX_PLAYERS_PER_ROOM = 6;
+/** keep in sync with ARENA_MAX_SPECTATORS in client/src/arena/arenaTypes.ts */
+const MAX_SPECTATORS_PER_ROOM = 4;
+/** the host decides who plays and who watches, this is only a hard cap per room */
+const MAX_PEERS_PER_ROOM = MAX_PLAYERS_PER_ROOM + MAX_SPECTATORS_PER_ROOM;
 const ROOM_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ROOM_CODE_LEN = 5;
 const MAX_MSG_LEN = 16 * 1024;
