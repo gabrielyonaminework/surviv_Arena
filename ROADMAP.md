@@ -61,6 +61,25 @@ IA de jogo. Os bots precisam ser feitos do zero.
 - Usado por: arena PvE, campanhas, e para completar times em qualquer modo.
 - Em aberto: quantos bots ao mesmo tempo (as campanhas pedem hordas); níveis de dificuldade.
 
+### F4. Mapas desenhados e mapas por modo
+
+Hoje todos os modos usam o mesmo mapa pequeno `arena`, gerado. A ideia é desenhar mapas próprios,
+alguns inspirados em mapas famosos (por exemplo um mapa no estilo do Nuketown, do Call of Duty, que é
+ótimo para Deathmatch), e classificar cada mapa pelos modos em que ele funciona.
+
+- Peças: formato para mapa feito à mão (posições fixas de construções, obstáculos, coberturas e pontos
+  de nascimento por time) em cima de `shared/defs/mapDefs.ts`; ferramenta ou fluxo simples para
+  desenhar e testar um mapa; cada modo declara em `ArenaRules` a lista de mapas que aceita (no lugar
+  de um `mapName` fixo); escolha do mapa no lobby.
+- Critério de pronto: pelo menos um mapa desenhado jogável no Deathmatch; o lobby só oferece os mapas
+  aceitos pelo modo escolhido; os modos atuais continuam com o mapa `arena`.
+- Usado por: todos os modos; as campanhas (M5) precisam de mapas lineares (ver
+  `docs/design/m5-campaigns.md`).
+- Cuidado: "inspirado em" é a planta e o ritmo do mapa; nome, arte e marcas do original não entram
+  (são de terceiros).
+- Em aberto: quais mapas na primeira leva e para quais modos; como o mapa é escolhido (anfitrião
+  escolhe, votação ou sorteio); se o mapa da campanha entra neste item ou no M5.
+
 ## Modos
 
 ### M1. Deathmatch e Team Deathmatch
