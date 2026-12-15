@@ -17,11 +17,29 @@ export type ArenaMode =
     | "gungame"
     | "aug1v1"
     | "aug2v2"
+    /** co-op mission against zombies, see `StoryGame` */
+    | "story"
     /** only for development, see `ArenaModeRules.training`: not in the lobby */
     | "training";
 
 /** The modes the lobby offers */
-export const ArenaModes: ArenaMode[] = ["1v1", "2v2", "3v3", "1v1v1", "dm", "tdm", "gungame", "aug1v1", "aug2v2"];
+export const ArenaModes: ArenaMode[] = [
+    "1v1",
+    "2v2",
+    "3v3",
+    "1v1v1",
+    "dm",
+    "tdm",
+    "gungame",
+    "aug1v1",
+    "aug2v2",
+    "story",
+];
+
+/** co-op mission against zombies instead of a pvp match */
+export function isStoryMode(mode: ArenaMode) {
+    return mode === "story";
+}
 
 /** Name of the mode on the lobby buttons */
 export const ArenaModeLabel: Record<ArenaMode, string> = {
@@ -34,6 +52,7 @@ export const ArenaModeLabel: Record<ArenaMode, string> = {
     "gungame": "Gungame",
     "aug1v1": "Augments 1v1",
     "aug2v2": "Augments 2v2",
+    "story": "Story (co-op)",
     "training": "Training",
 };
 
@@ -48,6 +67,7 @@ export const ArenaModeTeamSize: Record<ArenaMode, number> = {
     "gungame": 1,
     "aug1v1": 1,
     "aug2v2": 2,
+    "story": 4,
     "training": 1,
 };
 
@@ -62,6 +82,7 @@ export const ArenaModeTeamCount: Record<ArenaMode, number> = {
     "gungame": 4,
     "aug1v1": 2,
     "aug2v2": 2,
+    "story": 1,
     "training": 4,
 };
 
@@ -79,6 +100,8 @@ export function arenaStartProblem(mode: ArenaMode, counts: number[]): string | u
     const size = ArenaModeTeamSize[mode];
     // training: one player is enough to walk the map
     if (mode === "training") return counts.some((c) => c > 0) ? undefined : "Training needs 1 player";
+    // co-op: any squad from 1 to 4 players
+    if (isStoryMode(mode)) return counts[0] > 0 ? undefined : "The mission needs 1 to 4 players";
     if (mode === "dm" || mode === "gungame") {
         const players = counts.reduce((a, b) => a + b, 0);
         return players >= 2 ? undefined : `${ArenaModeLabel[mode]} needs 2 to 4 players`;
@@ -228,6 +251,18 @@ export interface ArenaScoreboard {
     overtime?: boolean;
 }
 
+/** Progress of the story mission, sent by the host to every player */
+export interface StoryStatus {
+    step: "reach" | "collect" | "extract" | "done";
+    /** main objective text */
+    objective: string;
+    /** secondary line (progress, warnings) */
+    detail: string;
+    supplies: number;
+    suppliesNeeded: number;
+    zombiesKilled: number;
+}
+
 export interface ArenaLobbyState {
     room: string;
     /** map of the match, one of `ArenaRules.maps` of the mode. The host picks it, everybody sees it */
@@ -247,6 +282,8 @@ export interface ArenaLobbyState {
     winner?: ArenaRoundResult;
     /** winner of the last round */
     lastRoundWinner?: ArenaRoundResult;
+    /** story mode mission progress */
+    story?: StoryStatus;
 }
 
 //
@@ -303,4 +340,5 @@ export type FromWorkerMsg =
     | { t: "score"; score: ArenaScoreboard }
     | { t: "perf"; perf: ArenaHostPerf }
     | { t: "spectatorReady"; round: number; token: string }
+    | { t: "story"; round: number; status: StoryStatus }
     | { t: "error"; message: string };

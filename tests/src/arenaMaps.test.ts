@@ -43,7 +43,10 @@ describe("Arena maps", () => {
     });
 
     test("The first map of every mode is the arena, as before the hand-made maps", () => {
-        for (const mode of ArenaModes) expect(getArenaRules(mode).maps[0]).toBe("arena");
+        // the story mission only runs on its own map
+        for (const mode of ArenaModes.filter((m) => m !== "story")) {
+            expect(getArenaRules(mode).maps[0]).toBe("arena");
+        }
     });
 
     test("A map with spawn points has one for each player of every team of every mode that accepts it", () => {

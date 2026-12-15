@@ -24,6 +24,7 @@ import {
     type ArenaTeam,
     type FromWorkerMsg,
     isArenaKit,
+    isStoryMode,
     type ToWorkerMsg,
 } from "./arenaTypes.ts";
 import { type ArenaAugmentView, AugmentDraft } from "./augments.ts";
@@ -551,6 +552,11 @@ export class ArenaHostSession extends ArenaSession {
             case "roundOver":
                 this.onRoundOver(msg.round, msg.winner);
                 break;
+            case "story":
+                if (msg.round !== this.state.round || this.state.phase !== "playing") return;
+                this.state.story = msg.status;
+                this.broadcastLobby();
+                break;
             case "error":
                 console.error("Arena host error:", msg.message);
                 break;
@@ -606,6 +612,7 @@ export class ArenaHostSession extends ArenaSession {
     setMode(mode: ArenaMode) {
         if (this.state.phase !== "lobby" || !this.canSetMode(mode)) return;
         this.state.mode = mode;
+        if (getArenaRules(mode).noBots) this.state.players = this.state.players.filter((p) => !p.bot);
         // the map stays when the new mode accepts it, else the default of the mode
         const maps = getArenaRules(mode).maps;
         if (!maps.includes(this.state.map)) this.state.map = maps[0];
@@ -652,6 +659,7 @@ export class ArenaHostSession extends ArenaSession {
     /** Adds a bot to a team (lobby only, while the room and the team have room and the limit allows it) */
     addBot(team: ArenaTeam, level: ArenaBotLevel = ARENA_DEFAULT_BOT_LEVEL) {
         if (this.state.phase !== "lobby" || !this.isValidTeam(team) || !this.teamHasRoom(team)) return;
+        if (getArenaRules(this.state.mode).noBots) return;
         if (this.botCount >= ARENA_MAX_BOTS || !isArenaBotLevel(level)) return;
         if (this.state.players.length >= arenaModeCapacity(this.state.mode)) return;
 
@@ -697,6 +705,7 @@ export class ArenaHostSession extends ArenaSession {
         // a new match starts from zero augments
         this.draft.reset();
         this.syncAugments();
+        this.state.story = undefined;
         this.startRound();
     }
 
@@ -711,6 +720,7 @@ export class ArenaHostSession extends ArenaSession {
         this.state.round = 0;
         this.state.winner = undefined;
         this.scoreboard = undefined;
+        this.state.story = undefined;
         for (const p of this.state.players) {
             if (p.id !== "host" && !p.bot) p.ready = false;
         }
@@ -720,7 +730,9 @@ export class ArenaHostSession extends ArenaSession {
     private startRound() {
         // players left and only one team is still in the room, it takes the match
         const teamsLeft = this.teams.filter((team) => this.playersInTeam(team) > 0);
-        if (teamsLeft.length < (this.state.mode === "training" ? 1 : 2)) {
+        // training and the co-op story are fine with a single team
+        const minTeams = this.state.mode === "training" || isStoryMode(this.state.mode) ? 1 : 2;
+        if (teamsLeft.length < minTeams) {
             this.finishMatch(teamsLeft[0] ?? this.leadingTeam());
             return;
         }

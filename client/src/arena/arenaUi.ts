@@ -27,6 +27,7 @@ import {
     type ArenaPlayerInfo,
     type ArenaScoreboard,
     type ArenaTeam,
+    isStoryMode,
 } from "./arenaTypes.ts";
 import { getAugment } from "./augments.ts";
 
@@ -109,6 +110,13 @@ const CSS = `
 #arena-root .arena-banner { position: absolute; bottom: 20%; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.65); border-radius: 6px; padding: 14px 26px; text-align: center; pointer-events: auto; }
 #arena-root .arena-banner .big { font-size: 34px; font-weight: bold; }
 #arena-root .arena-banner .small { font-size: 16px; color: #ccc; margin-top: 4px; }
+#arena-root .arena-objective { position: absolute; top: 190px; left: 12px; max-width: 230px; background: rgba(0,0,0,0.55); border-radius: 5px; padding: 6px 14px; border-left: 4px solid #ffc000; }
+body.arena-story-over #ui-stats, body.arena-story #ui-waiting-text, body.arena-story #ui-leaderboard, body.arena-story #ui-alive-info, body.arena-story #ui-gas-icon, body.arena-story #ui-gas-timer { display: none !important; }
+/* below the objective, which would cover the buttons (on phones and tablets they are at the bottom) */
+@media (min-width: 851px) { body.arena-story #ui-spectate-options-wrapper:not(.ui-spectate-options-wrapper-tablet) { top: 275px !important; } }
+#arena-root .arena-objective .obj { font-size: 20px; font-weight: bold; color: #ffd54a; }
+#arena-root .arena-objective .det { font-size: 14px; color: #ddd; margin-top: 2px; }
+#arena-root .arena-objective .kills { font-size: 12px; color: #9fb98a; margin-top: 2px; }
 #arena-root .arena-score { font-size: 42px; font-weight: bold; text-align: center; margin: 6px 0; }
 `;
 
@@ -530,6 +538,10 @@ export class ArenaUi {
             return;
         }
         this.lastRenderKey = key;
+        // hides the battle royale HUD parts that make no sense on the story mission
+        const storyInGame = !!s && inGame && isStoryMode(s.state.mode);
+        document.body.classList.toggle("arena-story", storyInGame);
+        document.body.classList.toggle("arena-story-over", storyInGame && s.state.phase === "finished");
 
         if (!s) {
             this.root.innerHTML = this.menuOpen ? this.renderMenu() : "";
@@ -600,8 +612,8 @@ export class ArenaUi {
         return `
         <div class="arena-panel-wrap"><div class="arena-panel">
             <h2>ARENA</h2>
-            <div class="arena-sub">1v1 · 2v2 · 3v3 teams or 1v1v1 free for all on small maps, or
-                Deathmatch, Team Deathmatch and Gungame with respawn.
+            <div class="arena-sub">1v1 · 2v2 · 3v3 teams or 1v1v1 free for all on small maps,
+                Deathmatch, Team Deathmatch and Gungame with respawn, or the co-op Story against zombies.
                 Peer to peer: the room creator hosts the match.</div>
             ${this.error ? `<div class="arena-error">${esc(this.error)}</div>` : ""}
             <div class="arena-row">${this.renderKitSelect(this.createMode)}</div>
@@ -675,18 +687,18 @@ export class ArenaUi {
             : "";
 
         // the host fills a free slot with a bot
-        const addBot =
-            isHost && canEdit && players.length < size && state.players.length < arenaModeCapacity(state.mode)
+        const addBot = isHost && canEdit && !getArenaRules(state.mode).noBots && players.length < size
+                && state.players.length < arenaModeCapacity(state.mode)
                 && state.players.filter((p) => p.bot).length < ARENA_MAX_BOTS
-                ? `<button class="arena-btn small grey" data-act="add-bot" data-arg="${team}">+ bot</button>`
-                : "";
+            ? `<button class="arena-btn small grey" data-act="add-bot" data-arg="${team}">+ bot</button>`
+            : "";
 
         // the lobby shows rounds won, deathmatch has a single round and shows its kills in the HUD
         const points = scoresByKills(state) ? "" : ` · ${state.score[team] ?? 0}`;
         return `<div class="arena-team" style="border-color:${TEAM_COLORS[team]}">
             <h3><span style="color:${TEAM_COLORS[team]}">${
-            TEAM_NAMES[team]
-        }${points}</span><span>${addBot} ${join}</span></h3>
+            isStoryMode(state.mode) ? "Survivors" : `${TEAM_NAMES[team]}${points}`
+        }</span><span>${addBot} ${join}</span></h3>
             ${rows}
         </div>`;
     }
@@ -727,7 +739,7 @@ export class ArenaUi {
                 <div class="arena-row"><span>Mode:</span>${modes}</div>
                 <div class="arena-row"><span>Map:</span>${maps}</div>
                 <div class="arena-row">${this.renderKitSelect(state.mode)}</div>`;
-            if (isHost) {
+            if (isHost && !getArenaRules(state.mode).noBots) {
                 const levels = ArenaBotLevels.map((l) => {
                     return `<option value="${l}" ${l === this.botLevel ? "selected" : ""}>${
                         ArenaBotLevelLabel[l]
@@ -735,6 +747,8 @@ export class ArenaUi {
                 }).join("");
                 body += `<div class="arena-row"><span>Bots:</span>
                     <select id="arena-bot-level" class="arena-input">${levels}</select></div>`;
+            }
+            if (isHost) {
                 const can = (s as ArenaHostSession).canStart();
                 actions = `<button class="arena-btn green" data-act="start" ${
                     can === true ? "" : "disabled"
@@ -754,6 +768,19 @@ export class ArenaUi {
                     actions += `<button class="arena-btn grey" data-act="spectate">Spectate</button>`;
                 }
             }
+        } else if (state.phase === "playing" && isStoryMode(state.mode)) {
+            title = "MISSION IN PROGRESS";
+            body = `<div class="arena-status">${esc(state.story?.objective ?? "")}</div>`;
+        } else if (state.phase === "finished" && isStoryMode(state.mode)) {
+            const won = state.lastRoundWinner === 0;
+            title = "MISSION OVER";
+            body = `<div class="arena-score" style="color:${won ? "#7aa641" : "#e74a4a"}">${
+                won ? "Mission complete!" : "Mission failed"
+            }</div>
+                <div class="arena-sub">Zombies killed: ${state.story?.zombiesKilled ?? 0}</div>`;
+            actions = isHost
+                ? `<button class="arena-btn green" data-act="lobby">Back to lobby</button>`
+                : `<div class="arena-status">Waiting for the host…</div>`;
         } else if (state.phase === "playing") {
             title = `ROUND ${state.round}`;
             body = s.isSpectator
@@ -778,7 +805,7 @@ export class ArenaUi {
         }
 
         // during a match the pick applies on the next round
-        if (state.phase !== "lobby" && you && !getArenaRules(state.mode).levels) {
+        if (state.phase !== "lobby" && you && !getArenaRules(state.mode).levels && !isStoryMode(state.mode)) {
             const next = this.nextKitText(s);
             body += `<div class="arena-row">${this.renderKitSelect(state.mode)}</div>
                 <div class="arena-sub">${next ? esc(next) : "Kit changes apply on the next round"}</div>`;
@@ -786,7 +813,9 @@ export class ArenaUi {
 
         const rules = getArenaRules(state.mode);
         const tieNote = rules.overtime ? " (a tie goes to overtime)" : "";
-        const goal = rules.levels
+        const goal = isStoryMode(state.mode)
+            ? "co-op mission, 1 to 4 survivors"
+            : rules.levels
             ? `every kill gives the next weapon, the kill with the knife wins, or highest level after ${
                 formatTime(rules.timeLimit ?? 0)
             }${tieNote}`
@@ -880,12 +909,36 @@ export class ArenaUi {
         </div>${list}`;
     }
 
+    private renderStoryHud(state: ArenaLobbyState) {
+        const story = state.story;
+        let hud = "";
+        if (story) {
+            hud = `<div class="arena-objective">
+                <div class="obj">${esc(story.objective)}</div>
+                <div class="det">${esc(story.detail)}</div>
+                <div class="kills">Zombies killed: ${story.zombiesKilled}</div>
+            </div>`;
+        }
+        if (state.phase === "finished") {
+            const won = state.lastRoundWinner === 0;
+            hud += `<div class="arena-banner">
+                <div class="big" style="color:${won ? "#7aa641" : "#e74a4a"}">${
+                won ? "MISSION COMPLETE" : "MISSION FAILED"
+            }</div>
+                <div class="small">Zombies killed: ${story?.zombiesKilled ?? 0}</div>
+                <div class="arena-row"><button class="arena-btn small" data-act="quit-round">Continue</button></div>
+            </div>`;
+        }
+        return hud;
+    }
+
     private renderHud(
         state: ArenaLobbyState,
         you: ArenaPlayerInfo | undefined,
         countdown: number,
         board: ArenaScoreboard | undefined,
     ) {
+        if (isStoryMode(state.mode)) return this.renderStoryHud(state);
         const rules = getArenaRules(state.mode);
         const score = (team: ArenaTeam) => {
             const levels = rules.levels;

@@ -394,6 +394,15 @@ export const CrateDefs: Record<string, ObstacleDef> = {
     }),
     crate_01: createCrate({}),
     crate_01x: createCrate({ img: { sprite: "map-crate-01x.img" } }),
+    // story mode objective: market supplies
+    crate_supply_01: createCrate({
+        health: 120,
+        loot: [tierLoot("tier_medical", 2, 3), tierLoot("tier_ammo", 1, 2)],
+        map: { display: true, color: 0xffc000, scale: 1 },
+        terrain: { grass: true, beach: false },
+        img: { sprite: "map-crate-supply-01.img" },
+        sound: { explode: "crate_break_01" },
+    }),
     crate_02: createCrate({
         health: 140,
         loot: [tierLoot("tier_soviet", 3, 5)],
