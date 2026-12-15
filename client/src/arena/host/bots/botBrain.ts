@@ -386,9 +386,9 @@ export class BotBrain {
         if (this.fleeGoal) {
             this.goTo(this.fleeGoal, 1.2);
             this.moveDir = this.steer();
-        } else if (enemy) {
-            this.moveDir = v2.sub(player.pos, enemy);
         }
+        // no place found (or got there): straight away from the enemy
+        if (!this.moveDir && enemy) this.moveDir = v2.sub(player.pos, enemy);
     }
 
     /** The free point around the bot that is the farthest from the enemy */
@@ -403,9 +403,10 @@ export class BotBrain {
             const radius = 18 + rand() * 10;
             const point = v2.add(player.pos, v2.mul(v2.create(Math.cos(angle), Math.sin(angle)), radius));
             if (nav.blockedAt(point) || this.inGas(point)) continue;
-            // far from the enemy, and something between them is better
+            // never toward the enemy, far from it is better, and something between them better still
             let score = enemy ? v2.distance(point, enemy) : rand();
-            if (enemy && !nav.lineClear(enemy, point)) score += 12;
+            if (enemy && score < v2.distance(player.pos, enemy) + 4) continue;
+            if (enemy && !nav.lineClear(enemy, point)) score += 8;
             if (score > bestScore) {
                 best = point;
                 bestScore = score;

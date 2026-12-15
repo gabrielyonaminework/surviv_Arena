@@ -7,6 +7,11 @@ export const NAV_CELL = 2;
 /** A cell is blocked when an obstacle is closer than this to its center: the radius of a player and a margin */
 export const NAV_CLEARANCE = 1.35;
 
+/** Side of a cell of the fine grid, `NAV_CELL` must be a multiple of it */
+const FINE_CELL = 0.5;
+/** The radius of a player: the center of a player cannot be closer than this to an obstacle */
+const FINE_CLEARANCE = 1;
+
 const SQRT2 = Math.SQRT2;
 /** Neighbours of a cell: dx, dy, cost. The first four are the straight ones */
 const STEPS = [
@@ -37,6 +42,15 @@ export class NavGrid {
     /** world position of the corner of the cell 0 */
     private readonly originX: number;
     private readonly originY: number;
+
+    /**
+     * A finer grid (`FINE_CELL`) of the positions where the center of a player is out of every
+     * obstacle, used to tell if a straight line is walkable. The coarse one above only decides
+     * where the search goes, a line between two free coarse cells may still cut a corner.
+     */
+    private readonly fine: Uint8Array;
+    private readonly fineCols: number;
+    private readonly fineRows: number;
 
     // scratch of the search, reused so a search allocates nothing but its result
     private readonly gScore: Float32Array;
@@ -69,21 +83,39 @@ export class NavGrid {
         this.heapCell = new Int32Array(count * STEPS.length);
         this.heapCost = new Float32Array(count * STEPS.length);
 
+        const per = Math.round(cell / FINE_CELL);
+        this.fineCols = this.cols * per;
+        this.fineRows = this.rows * per;
+        this.fine = new Uint8Array(this.fineCols * this.fineRows);
+
         for (const obstacle of map.obstacles) {
             if (obstacle.dead || !obstacle.collidable || obstacle.layer !== 0) continue;
             const box = collider.toAabb(obstacle.collider);
-            const x0 = Math.max(0, this.colOf(box.min.x - clearance));
-            const x1 = Math.min(this.cols - 1, this.colOf(box.max.x + clearance));
-            const y0 = Math.max(0, this.rowOf(box.min.y - clearance));
-            const y1 = Math.min(this.rows - 1, this.rowOf(box.max.y + clearance));
-            for (let y = y0; y <= y1; y++) {
-                for (let x = x0; x <= x1; x++) {
-                    const i = y * this.cols + x;
-                    if (this.blocked[i]) continue;
-                    if (collider.intersectCircle(obstacle.collider, this.centerOf(x, y), clearance)) {
-                        this.blocked[i] = 1;
-                    }
-                }
+            this.mark(this.blocked, this.cols, this.rows, cell, box, obstacle.collider, clearance);
+            this.mark(this.fine, this.fineCols, this.fineRows, FINE_CELL, box, obstacle.collider, FINE_CLEARANCE);
+        }
+    }
+
+    /** Marks the cells of `grid` whose center is closer than `clearance` to the obstacle */
+    private mark(
+        grid: Uint8Array,
+        cols: number,
+        rows: number,
+        size: number,
+        box: { min: Vec2; max: Vec2 },
+        shape: Parameters<typeof collider.intersectCircle>[0],
+        clearance: number,
+    ) {
+        const x0 = Math.max(0, Math.floor((box.min.x - clearance - this.originX) / size));
+        const x1 = Math.min(cols - 1, Math.floor((box.max.x + clearance - this.originX) / size));
+        const y0 = Math.max(0, Math.floor((box.min.y - clearance - this.originY) / size));
+        const y1 = Math.min(rows - 1, Math.floor((box.max.y + clearance - this.originY) / size));
+        for (let y = y0; y <= y1; y++) {
+            for (let x = x0; x <= x1; x++) {
+                const i = y * cols + x;
+                if (grid[i]) continue;
+                const center = v2.create(this.originX + (x + 0.5) * size, this.originY + (y + 0.5) * size);
+                if (collider.intersectCircle(shape, center, clearance)) grid[i] = 1;
             }
         }
     }
@@ -109,15 +141,16 @@ export class NavGrid {
 
     /** True when a player cannot stand at `pos` (an obstacle, or out of the playable area) */
     blockedAt(pos: Vec2): boolean {
-        const col = this.colOf(pos.x);
-        const row = this.rowOf(pos.y);
-        return !this.inside(col, row) || this.blocked[row * this.cols + col] === 1;
+        const col = Math.floor((pos.x - this.originX) / FINE_CELL);
+        const row = Math.floor((pos.y - this.originY) / FINE_CELL);
+        if (col < 0 || row < 0 || col >= this.fineCols || row >= this.fineRows) return true;
+        return this.fine[row * this.fineCols + col] === 1;
     }
 
-    /** True when the straight line from a to b only crosses free cells */
+    /** True when the straight line from a to b stays out of the obstacles (a player fits along all of it) */
     lineClear(a: Vec2, b: Vec2): boolean {
         const dist = v2.distance(a, b);
-        const steps = Math.ceil(dist / (this.cell * 0.5));
+        const steps = Math.ceil(dist / FINE_CELL);
         for (let i = 0; i <= steps; i++) {
             const t = steps === 0 ? 0 : i / steps;
             const x = a.x + (b.x - a.x) * t;
