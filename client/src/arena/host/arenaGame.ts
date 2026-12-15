@@ -1,6 +1,7 @@
 import { Game, type JoinTokenData } from "../../../../server/src/game/game.ts";
 import type { Group } from "../../../../server/src/game/group.ts";
 import type { Player } from "../../../../server/src/game/objects/player.ts";
+import type { MapDefs } from "../../../../shared/defs/mapDefs.ts";
 import { GameObjectDefs } from "../../../../shared/defs/register.ts";
 import { GameConfig, TeamMode } from "../../../../shared/gameConfig.ts";
 import { util } from "../../../../shared/utils/util.ts";
@@ -23,6 +24,12 @@ const ArenaModeToTeamMode: Record<ArenaMode, TeamMode> = {
     "3v3": TeamMode.Squad,
     // free for all, every player is its own team
     "1v1v1": TeamMode.Solo,
+    // co-op story, everyone in the same squad
+    story: TeamMode.Squad,
+};
+
+const ArenaModeToMap: Partial<Record<ArenaMode, keyof typeof MapDefs>> = {
+    story: "story",
 };
 
 /** Max seconds to wait for every player to connect before starting anyway */
@@ -42,12 +49,12 @@ export class ArenaGame extends Game {
     readonly teamCount: number;
     /** one group per team on team modes */
     private _teamGroups: Array<Group | undefined> = [];
-    private _slotByPlayer = new Map<Player, number>();
-    private _spawnAngle = Math.random() * Math.PI * 2;
+    protected _slotByPlayer = new Map<Player, number>();
+    protected _spawnAngle = Math.random() * Math.PI * 2;
 
     private _joinTicker = 0;
     countdown = -1;
-    private _roundOverSent = false;
+    protected _roundOverSent = false;
 
     constructor(
         id: string,
@@ -57,7 +64,7 @@ export class ArenaGame extends Game {
         readonly onRoundOver: (winner: ArenaRoundResult) => void,
     ) {
         super(id, {
-            mapName: "arena",
+            mapName: ArenaModeToMap[mode] ?? "arena",
             teamMode: ArenaModeToTeamMode[mode],
         });
         this.arenaPlayers = players;
@@ -110,7 +117,7 @@ export class ArenaGame extends Game {
         this._giveKit(player, arenaPlayer.kit);
     }
 
-    private _getTeamSpawnCenter(team: ArenaTeam): Vec2 {
+    protected _getTeamSpawnCenter(team: ArenaTeam): Vec2 {
         const center = this.map.center;
         const dist = (this.map.width - 2 * (this.map.shoreInset + this.map.grassInset)) * 0.36;
         // teams spread evenly around the center (opposite sides with 2 teams)
@@ -118,7 +125,7 @@ export class ArenaGame extends Game {
         return v2.add(center, v2.mul(v2.create(Math.cos(angle), Math.sin(angle)), dist));
     }
 
-    private _moveToTeamSpawn(player: Player, team: ArenaTeam) {
+    protected _moveToTeamSpawn(player: Player, team: ArenaTeam) {
         const spawnCenter = this._getTeamSpawnCenter(team);
         const pos = this.map.getRandomSpawnPos(
             () => v2.add(spawnCenter, util.randomPointInCircle(6)),
@@ -173,7 +180,7 @@ export class ArenaGame extends Game {
         player.setDirty();
     }
 
-    private _freezePlayers() {
+    protected _freezePlayers() {
         for (const player of this.playerBarn.players) {
             player.moveLeft = false;
             player.moveRight = false;
@@ -202,7 +209,7 @@ export class ArenaGame extends Game {
                 this.countdown -= step;
                 if (this.countdown <= 0) {
                     this.started = true;
-                    this.gas.advanceGasStage();
+                    this.onRoundStarted();
                 }
             }
 
@@ -210,6 +217,11 @@ export class ArenaGame extends Game {
         }
 
         super.update(dt);
+    }
+
+    /** called once the countdown ends and players can move */
+    protected onRoundStarted() {
+        this.gas.advanceGasStage();
     }
 
     override checkGameOver() {

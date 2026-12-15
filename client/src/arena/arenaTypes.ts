@@ -3,9 +3,22 @@
  * Kept free of DOM / node imports so the worker can import it too.
  */
 
-export type ArenaMode = "1v1" | "2v2" | "3v3" | "1v1v1";
+export type ArenaMode = "1v1" | "2v2" | "3v3" | "1v1v1" | "story";
 
-export const ArenaModes: ArenaMode[] = ["1v1", "2v2", "3v3", "1v1v1"];
+export const ArenaModes: ArenaMode[] = ["1v1", "2v2", "3v3", "1v1v1", "story"];
+
+export const ArenaModeLabels: Record<ArenaMode, string> = {
+    "1v1": "1v1",
+    "2v2": "2v2",
+    "3v3": "3v3",
+    "1v1v1": "1v1v1",
+    story: "Story (co-op)",
+};
+
+/** co-op mission against zombies instead of a pvp match */
+export function isStoryMode(mode: ArenaMode) {
+    return mode === "story";
+}
 
 /** Players per team */
 export const ArenaModeTeamSize: Record<ArenaMode, number> = {
@@ -13,6 +26,7 @@ export const ArenaModeTeamSize: Record<ArenaMode, number> = {
     "2v2": 2,
     "3v3": 3,
     "1v1v1": 1,
+    story: 4,
 };
 
 /** Number of teams (sides) in the match */
@@ -21,6 +35,7 @@ export const ArenaModeTeamCount: Record<ArenaMode, number> = {
     "2v2": 2,
     "3v3": 2,
     "1v1v1": 3,
+    story: 1,
 };
 
 /** Max players a room of this mode holds */
@@ -110,6 +125,18 @@ export interface ArenaPlayerInfo {
     ready: boolean;
 }
 
+/** Progress of the story mission, sent by the host to every player */
+export interface StoryStatus {
+    step: "reach" | "collect" | "extract" | "done";
+    /** main objective text */
+    objective: string;
+    /** secondary line (progress, warnings) */
+    detail: string;
+    supplies: number;
+    suppliesNeeded: number;
+    zombiesKilled: number;
+}
+
 export interface ArenaLobbyState {
     room: string;
     mode: ArenaMode;
@@ -122,6 +149,8 @@ export interface ArenaLobbyState {
     winner?: ArenaTeam;
     /** winner of the last round */
     lastRoundWinner?: ArenaRoundResult;
+    /** story mode mission progress */
+    story?: StoryStatus;
 }
 
 //
@@ -157,4 +186,5 @@ export type FromWorkerMsg =
     | { t: "send"; connId: number; data: ArrayBuffer }
     | { t: "closeConn"; connId: number; reason?: string }
     | { t: "roundOver"; round: number; winner: ArenaRoundResult }
+    | { t: "story"; round: number; status: StoryStatus }
     | { t: "error"; message: string };

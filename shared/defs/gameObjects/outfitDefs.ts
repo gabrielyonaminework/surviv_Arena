@@ -959,6 +959,29 @@ const SkinDefs: Record<string, OutfitDef> = {
             tint: 0x999966,
         },
     }),
+    // story mode zombies, never dropped or unlocked
+    outfitZombie: defineOutfitSkin("outfitBase", {
+        name: "Walker",
+        noDrop: true,
+        noDropOnDeath: true,
+        rarity: Rarity.Common,
+        lore: "Not a fashion choice.",
+        skinImg: {
+            // pale and outlined, has to stand out from both grass and asphalt
+            baseTint: 0xb4c3a0,
+            baseSprite: "player-base-02.img",
+            handTint: 0x97a884,
+            handSprite: "player-hands-02.img",
+            footTint: 0x97a884,
+            footSprite: "player-feet-02.img",
+            backpackTint: 0x5e6b4f,
+            backpackSprite: "player-circle-base-02.img",
+        },
+        lootImg: {
+            sprite: "loot-shirt-01.img",
+            tint: 0x6f8f4e,
+        },
+    }),
     outfitRed: defineOutfitSkin("outfitBase", {
         name: "Target Practice",
         noDropOnDeath: true,

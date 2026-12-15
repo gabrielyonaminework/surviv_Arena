@@ -15,6 +15,7 @@ import {
     type ArenaRoundResult,
     type ArenaTeam,
     type FromWorkerMsg,
+    isStoryMode,
     type ToWorkerMsg,
 } from "./arenaTypes.ts";
 
@@ -393,6 +394,11 @@ export class ArenaHostSession extends ArenaSession {
             case "roundOver":
                 this.onRoundOver(msg.round, msg.winner);
                 break;
+            case "story":
+                if (msg.round !== this.state.round || this.state.phase !== "playing") return;
+                this.state.story = msg.status;
+                this.broadcastLobby();
+                break;
             case "error":
                 console.error("Arena host error:", msg.message);
                 break;
@@ -479,7 +485,9 @@ export class ArenaHostSession extends ArenaSession {
 
     canStart(): string | true {
         const size = ArenaModeTeamSize[this.state.mode];
-        if (this.teams.some((team) => this.playersInTeam(team) !== size)) {
+        if (isStoryMode(this.state.mode)) {
+            // co-op: any squad from 1 to 4 players can go
+        } else if (this.teams.some((team) => this.playersInTeam(team) !== size)) {
             if (this.state.mode === "1v1v1") return "Free for all needs 3 players";
             return `Each team needs ${size} player${size > 1 ? "s" : ""}`;
         }
@@ -496,6 +504,7 @@ export class ArenaHostSession extends ArenaSession {
         this.state.round = 0;
         this.state.winner = undefined;
         this.state.lastRoundWinner = undefined;
+        this.state.story = undefined;
         this.startRound();
     }
 
@@ -506,6 +515,7 @@ export class ArenaHostSession extends ArenaSession {
         this.state.score = emptyScore(this.state.mode);
         this.state.round = 0;
         this.state.winner = undefined;
+        this.state.story = undefined;
         for (const p of this.state.players) {
             if (p.id !== "host") p.ready = false;
         }
@@ -515,7 +525,7 @@ export class ArenaHostSession extends ArenaSession {
     private startRound() {
         // players left and only one team is still in the room, it takes the match
         const teamsLeft = this.teams.filter((team) => this.playersInTeam(team) > 0);
-        if (teamsLeft.length < 2) {
+        if (!isStoryMode(this.state.mode) && teamsLeft.length < 2) {
             this.finishMatch(teamsLeft[0] ?? this.leadingTeam());
             return;
         }
@@ -576,6 +586,12 @@ export class ArenaHostSession extends ArenaSession {
         if (round !== this.state.round || this.state.phase !== "playing") return;
         if (winner !== -1) this.state.score[winner]++;
         this.state.lastRoundWinner = winner;
+
+        // story is a single mission: victory (0) or defeat (-1)
+        if (isStoryMode(this.state.mode)) {
+            this.finishMatch(winner);
+            return;
+        }
 
         const matchWinner = this.state.score.findIndex((s) => s >= ARENA_ROUNDS_TO_WIN);
         if (matchWinner !== -1) {
