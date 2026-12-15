@@ -53,9 +53,9 @@ Rifleman (SCAR-H + MP220). Eles ficam em `client/src/arena/arenaTypes.ts` (`Aren
   protocolo binário normal do jogo. O cliente só troca o `WebsocketConnection` por um
   `RtcConnection` (`Game.tryJoinGameWithConnection`). O anfitrião joga pelo `LocalConnection`,
   sem passar pela rede.
-- **Regras da arena**: `client/src/arena/host/arenaGame.ts` (`ArenaGame extends Game`) cuida dos
-  tokens de entrada por jogador, dos grupos dos times, do nascimento em lados opostos, dos kits,
-  da contagem inicial e do fim da rodada.
+- **Motor da arena**: `client/src/arena/host/arenaGame.ts` (`ArenaGame extends Game`) cuida dos
+  tokens de entrada por jogador, dos grupos dos times, do nascimento em lados opostos e da
+  contagem inicial. Tudo que muda de um modo para outro vem das regras (veja abaixo).
 - **Mapa**: `shared/defs/maps/arenaDefs.ts` (mapa `arena`) tem cerca de 160×160 (200×200 no 3v3),
   sem rios, prédios nem aviões, e define estágios de gás próprios (`gameConfig.gasStages`).
 - **Sinalização**: `server/src/arenaSignal.ts`, uma rota WebSocket `/arena_signal` no servidor de
@@ -71,6 +71,54 @@ Ganchos adicionados ao jogo base (sem mudar o comportamento dos modos normais):
 - `JoinTokenData.arenaSlot`.
 - `MapDef.gameConfig.gasStages` (opcional; sem ele, valem os estágios normais).
 - Os valores padrão de `config.ts` foram para `configDefaults.ts`, que não depende do Node.
+
+## Regras por modo (`ArenaRules`)
+
+`client/src/arena/arenaRules.ts` declara as regras de cada modo. `ArenaGame` recebe um
+`ArenaRules` no construtor e não tem lógica de modo própria; o worker escolhe o objeto com
+`getArenaRules(mode)`. Um modo novo é um objeto novo, não uma cópia de `ArenaGame`.
+
+```ts
+interface ArenaRules {
+    id: string;
+    teamSize: number; // jogadores por time (1 = cada um por si)
+    teamCount: number;
+    mapName: MapDefKey; // mapa; o tamanho segue teamSize (3 ou mais = mapa grande)
+    gas: boolean; // o gás começa a fechar quando a rodada começa
+    roundsToWin: number; // placar da partida: rodadas para vencer
+    respawn: { type: "none" }; // renascimento; só "none" por enquanto (F1 inclui os outros)
+    loadout(player, arenaPlayer): void; // o que o jogador recebe ao entrar na rodada
+    victory(round: ArenaRoundView): ArenaRoundResult | undefined; // time vencedor, -1 empate
+}
+
+interface ArenaRoundView {
+    aliveTeams: ArenaTeam[]; // times com alguém vivo
+    kills: number[]; // abates contra outros times, por time
+    elapsed: number; // segundos desde o começo da rodada
+}
+```
+
+Os modos atuais (`ArenaModeRules`) usam `giveArenaKit` (o kit escolhido) como loadout e
+`eliminationVictory` (vence o último time vivo, empate se todos morrem juntos) como vitória, com
+gás ligado, mapa `arena`, renascimento `none` e 3 rodadas para vencer a partida.
+
+Como criar um modo:
+
+1. Declare um `ArenaRules`, normalmente copiando o de um modo atual e trocando só o que muda
+   (`{ ...getArenaRules("2v2"), id: "meu-modo", victory: ... }`).
+2. Para ele aparecer no lobby, inclua o id em `ArenaMode` / `ArenaModes` (`arenaTypes.ts`) com
+   seu tamanho de time, e a entrada em `ArenaModeRules`.
+
+Limites e ganchos deixados para os próximos itens:
+
+- `victory` só é chamada quando um jogador morre ou sai. Uma vitória por tempo (deathmatch, M1)
+  precisa também de uma chamada em `ArenaGame.update`; `ArenaRoundView.elapsed` já existe para isso.
+- `respawn` ainda não é lido pelo `ArenaGame`: o renascimento (F1) deve ler essa regra e reusar
+  `loadout` e o ponto de nascimento do time.
+- O placar da partida é por rodadas (`roundsToWin`). Placares por abates ficam na regra `victory`
+  (via `kills`) e, para mostrar na tela, no estado do lobby (`ArenaLobbyState.score`).
+- A troca de kit (tecla K) continua valendo na próxima rodada: o `loadout` roda quando o jogador
+  entra na rodada e lê o kit de `ArenaRoundPlayer.kit`.
 
 ## Rodando localmente
 
