@@ -25,7 +25,7 @@ import { v2, type Vec2 } from "../../../shared/utils/v2.ts";
 import { Animations, Bones, IdlePoses, Pose } from "../animData.ts";
 import type { AudioManager } from "../audioManager.ts";
 import type { Camera } from "../camera.ts";
-import type { DebugRendererOpts } from "../config.ts";
+import type { DebugRendererOpts, NameTagMode } from "../config.ts";
 import { debugLines } from "../debug/debugLines.ts";
 import { device } from "../device.ts";
 import { errorLogManager } from "../errorLogs.ts";
@@ -62,7 +62,8 @@ function createPlayerNameText() {
         fontWeight: "bold",
         fontSize: device.pixelRatio > 1 ? 30 : 22,
         align: "center",
-        fill: 65535,
+        // white so the tint picks the color: teammates cyan, everyone else white
+        fill: 0xffffff,
         stroke: 0,
         strokeThickness: 0,
         dropShadow: true,
@@ -853,8 +854,12 @@ export class Player implements AbstractObject {
         const activeGroupId = playerBarn.getPlayerInfo(activeId).groupId;
         const playerInfo = playerBarn.getPlayerInfo(this.__id);
         const inSameGroup = playerInfo.groupId == activeGroupId;
-        this.nameText.text = playerInfo.name;
-        this.nameText.visible = !isActivePlayer && inSameGroup;
+        // a spectator watches the active player from outside, so that name is shown too
+        const nameMode = playerBarn.nameTagMode;
+        this.nameText.text = playerBarn.getPlayerName(this.__id, activeId, false);
+        this.nameText.tint = inSameGroup ? 0x00ffff : 0xffffff;
+        this.nameText.visible = (!isActivePlayer || isSpectating)
+            && (nameMode == "all" || (nameMode == "team" && inSameGroup));
 
         // Locate nearby obstacles that may play interaction effects
         let insideObstacle: Obstacle | null = null;
@@ -2650,6 +2655,7 @@ export class PlayerBarn {
 
     playerStatus: Record<number, ClientPlayerStatus> = {};
     anonPlayerNames = false;
+    nameTagMode: NameTagMode = "all";
 
     m_update(
         dt: number,
