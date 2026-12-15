@@ -1,3 +1,4 @@
+import type { MapDefKey } from "../../../shared/defs/mapDefs.ts";
 import type { Connection } from "../../../shared/net/connection.ts";
 import { api } from "../api.ts";
 import { ARENA_DEFAULT_BOT_LEVEL, ARENA_MAX_BOTS, type ArenaBotLevel, isArenaBotLevel } from "./arenaBots.ts";
@@ -175,6 +176,7 @@ export abstract class ArenaSession {
     state: ArenaLobbyState = {
         room: "",
         mode: "1v1",
+        map: "arena",
         players: [],
         spectators: [],
         score: [0, 0],
@@ -254,6 +256,7 @@ export class ArenaHostSession extends ArenaSession {
         super(events);
         this.youId = "host";
         this.state.mode = mode;
+        this.state.map = getArenaRules(mode).maps[0];
         this.state.score = emptyScore(mode);
         this.state.players.push({ id: "host", name, team: 0, kit, ready: true });
         this.state.net = {};
@@ -603,6 +606,9 @@ export class ArenaHostSession extends ArenaSession {
     setMode(mode: ArenaMode) {
         if (this.state.phase !== "lobby" || !this.canSetMode(mode)) return;
         this.state.mode = mode;
+        // the map stays when the new mode accepts it, else the default of the mode
+        const maps = getArenaRules(mode).maps;
+        if (!maps.includes(this.state.map)) this.state.map = maps[0];
         this.state.score = emptyScore(mode);
         // move players out of teams that no longer exist or got too big
         const size = ArenaModeTeamSize[mode];
@@ -621,6 +627,13 @@ export class ArenaHostSession extends ArenaSession {
             counts.set(team, (counts.get(team) ?? 0) + 1);
             player.team = team;
         }
+        this.broadcastLobby();
+    }
+
+    /** Picks the map of the match, one the mode accepts (lobby only) */
+    setMap(map: MapDefKey) {
+        if (this.state.phase !== "lobby" || !getArenaRules(this.state.mode).maps.includes(map)) return;
+        this.state.map = map;
         this.broadcastLobby();
     }
 
@@ -707,7 +720,7 @@ export class ArenaHostSession extends ArenaSession {
     private startRound() {
         // players left and only one team is still in the room, it takes the match
         const teamsLeft = this.teams.filter((team) => this.playersInTeam(team) > 0);
-        if (teamsLeft.length < 2) {
+        if (teamsLeft.length < (this.state.mode === "training" ? 1 : 2)) {
             this.finishMatch(teamsLeft[0] ?? this.leadingTeam());
             return;
         }
@@ -733,6 +746,7 @@ export class ArenaHostSession extends ArenaSession {
         this.postWorker({
             t: "startRound",
             mode: this.state.mode,
+            map: this.state.map,
             round,
             players: roundPlayers,
         });

@@ -881,6 +881,17 @@ export class GameMap {
             }
         }
 
+        // hand-made maps: the fixed objects come first, the random ones go around them
+        for (const item of mapGen.layout ?? []) {
+            this.genAuto(
+                item.type,
+                v2.add(this.center, item.pos),
+                item.layer ?? 0,
+                item.ori ?? 0,
+                item.scale ?? 1,
+            );
+        }
+
         type MapSpawn = {
             type: string;
             count: number;

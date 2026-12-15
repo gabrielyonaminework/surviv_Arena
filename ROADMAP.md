@@ -97,11 +97,22 @@ alguns inspirados em mapas famosos (por exemplo um mapa no estilo do Nuketown, d
   `docs/design/m5-campaigns.md`).
 - Cuidado: "inspirado em" é a planta e o ritmo do mapa; nome, arte e marcas do original não entram
   (são de terceiros).
-- Desenho proposto: `docs/design/f4-maps.md`, aguardando aprovação.
-- Em aberto: quais mapas na primeira leva e para quais modos; quais recriações vêm primeiro; como o mapa é
-  escolhido (anfitrião escolhe, votação ou sorteio); se o mapa da campanha entra neste item ou no M5; tamanho
-  máximo do mapa pelo desempenho P2P (proposta: 200 de lado, a medir); mapas assimétricos; segredos só com o que
-  o jogo já tem ou também com peças novas; bots no subterrâneo.
+- Desenho: `docs/design/f4-maps.md`. Decisões (nota 0010): primeira leva com **Rua Sem Saída** (Deathmatch,
+  Team Deathmatch e Gungame) e **Pátio Quadrado** (1v1, 2v2, 1v1v1, Deathmatch e Gungame); o **anfitrião
+  escolhe** o mapa no lobby (a opção "aleatório" pode vir depois); o mapa da campanha fica no M5; tamanho
+  até 200 de lado, medindo o tick; enchimento aleatório por mapa (Pátio Quadrado 100% fixo, Rua Sem Saída
+  leve); segredos só com o que o jogo já tem; mapas novos podem entrar no 1v1 e no 2v2 clássicos (Pátio
+  Quadrado); bots só na superfície; Gungame sem item em segredo (`noLoot`). Os modos atuais seguem com `arena`
+  como padrão.
+- Feito (PR 1, formato e Rua Sem Saída): `mapGen.layout` (e `layoutHelpers.withRotations`), nascimento e
+  renascimento por lista de pontos (`client/src/arena/arenaMaps.ts`), `ArenaRules.maps` no lugar de `mapName`,
+  seletor de mapa do anfitrião no lobby (os convidados veem o escolhido), teste por mapa
+  (`tests/src/arenaMaps.test.ts`), planta em SVG (`scripts/arena-map-svg.ts`, `docs/maps/`), rota de
+  desenvolvimento `?arenaMap=<id>&bots=N` e o mapa **Rua Sem Saída** (150x130, duas mansões frente a frente).
+  Medido no Edge headless com anfitrião, convidado e 2 bots: tick médio 0,33 ms. Mapa não quadrado funciona.
+- Falta (PR 2): o mapa **Pátio Quadrado** nos modos da tabela de classificação. `[x]` só quando os dois entrarem.
+- Fica para depois: Silo Zero, Estação Norte e Duas Vias, sorteio ("aleatório") e votação do mapa, peças novas
+  de segredo e bots no subterrâneo.
 
 ## Modos
 
@@ -223,7 +234,7 @@ Já feitos: Q1, F2, F1, M1, M2, M3 e F3 (ver "Feito"). O que falta, nesta ordem:
 
 1. M4, arena PvE: o menor modo com bots, e o F3 já está pronto.
 2. F4, mapas desenhados: antes do M5, porque a campanha usa o formato de mapa fixo (proposta: o F4 escreve
-   o `mapGen.layout`, que o M5 reaproveita). O desenho está em `docs/design/f4-maps.md`, aguardando aprovação. O F4 não depende do
+   o `mapGen.layout`, que o M5 reaproveita, já escrito). O desenho está em `docs/design/f4-maps.md` (aprovado, nota 0010). O F4 não depende do
    M4 e os dois podem trocar de lugar.
 3. M5, campanhas: por último, depende de tudo (inclusive do F4) e precisa de desenho próprio.
 4. Q2, loadouts personalizados: depois, quando os modos e os mapas estiverem estáveis.

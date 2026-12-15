@@ -1,6 +1,8 @@
 # F4. Mapas desenhados e mapas por modo: desenho
 
-- Situação: **proposta, aguardando aprovação** (nenhuma linha de código de jogo foi escrita).
+- Situação: **aprovada** pelo usuário com as recomendações da seção 7 (nota `docs/decisions/0010-hand-made-maps.md`).
+  Código do v0 (PR 1 e 2 da seção 6, mais o Pátio Quadrado) em andamento. As plantas deste documento são o
+  rascunho: o que vale é `docs/maps/<id>.svg`, gerado do jogo.
 - Item do roadmap: F4 em `ROADMAP.md`. Depende de F2 (feito). Os modos M1, M2 e M3 e os bots (F3) já
   existem e passam a poder usar os mapas novos.
 - Como ler: as seções 1 a 6 descrevem a proposta. A seção 7 lista o que **só o usuário decide**; cada

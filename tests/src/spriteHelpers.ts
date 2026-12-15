@@ -127,6 +127,9 @@ export function getAllMapSprites(map: MapDefKey) {
     for (const type in mapGen.fixedSpawns[0]) {
         getObjSprites(type, sprites);
     }
+    for (const item of mapGen.layout ?? []) {
+        getObjSprites(item.type, sprites);
+    }
 
     for (const spawn of mapGen.randomSpawns) {
         for (const type of spawn.spawns) {

@@ -65,7 +65,8 @@ Rifleman (SCAR-H + MP220). Eles ficam em `client/src/arena/arenaTypes.ts` (`Aren
   tokens de entrada por jogador, dos grupos dos times, do nascimento em lados opostos e da
   contagem inicial. Tudo que muda de um modo para outro vem das regras (veja abaixo).
 - **Mapa**: `shared/defs/maps/arenaDefs.ts` (mapa `arena`) tem cerca de 160×160 (200×200 no 3v3),
-  sem rios, prédios nem aviões, e define estágios de gás próprios (`gameConfig.gasStages`).
+  sem rios, prédios nem aviões, e define estágios de gás próprios (`gameConfig.gasStages`). Os mapas
+  feitos à mão estão em "Mapas".
 - **Sinalização**: `server/src/arenaSignal.ts`, uma rota WebSocket `/arena_signal` no servidor de
   API que só repassa oferta, resposta e candidatos ICE dentro da sala. Nenhum tráfego de jogo
   passa por ela.
@@ -91,7 +92,7 @@ interface ArenaRules {
     id: string;
     teamSize: number; // jogadores por time (1 = cada um por si)
     teamCount: number;
-    mapName: MapDefKey; // mapa; o tamanho segue teamSize (3 ou mais = mapa grande)
+    maps: MapDefKey[]; // mapas que o modo aceita, o primeiro é o padrão (veja "Mapas")
     gas: boolean; // o gás começa a fechar quando a rodada começa
     roundsToWin: number; // placar da partida: rodadas para vencer
     respawn: { type: "none" } | { type: "timed"; delay: number }; // renascimento (veja abaixo)
@@ -402,6 +403,56 @@ campos de um tipo de bot.
 
 **Medidas** (motor do jogo, Node, `tests/src/arenaBots.test.ts` e um script de 30 s de partida):
 veja a nota `0009-bots.md`.
+
+## Mapas
+
+Os mapas da arena ficam em `shared/defs/maps/` (um `MapDef` cada, registrado em `mapDefs.ts`). O mapa
+`arena` é gerado ao acaso, como sempre foi. Os outros são **feitos à mão**: o `MapDef` traz
+`mapGen.layout`, a lista de objetos fixos, e o gerador só completa o que sobra.
+
+```ts
+// MapDef.mapGen.layout (opcional; sem ele o gerador roda como antes)
+layout: [
+    { type: "mansion_structure_01", pos: { x: -22, y: -34 }, ori: 0 }, // pos: unidades a partir do centro
+    { type: "crate_02", pos: { x: -34, y: -3 } },                     // ori (0 a 3), layer (0 chão, 1
+]                                                                      // subterrâneo) e scale são opcionais
+```
+
+- `GameMap.generateObjects` coloca o `layout` antes de `fixedSpawns` e `densitySpawns`, então o
+  enchimento sorteado desvia dos objetos fixos. `ori` e `scale` sem valor valem 0 e 1 (nunca sorteados),
+  para o mapa ser o mesmo em toda partida. Vale qualquer objeto de `mapObjects` (prédio, estrutura,
+  obstáculo, decalque).
+- `shared/defs/maps/layoutHelpers.ts`: `withRotations(itens, [0, 2])` escreve metade do mapa e gira a
+  cópia em volta do centro (corrigindo o `ori`), então a simetria não depende do olho.
+- `client/src/arena/arenaMaps.ts` (`ArenaMaps`) guarda o que a arena sabe de cada mapa: o nome no lobby e
+  os **pontos de nascimento** (`spawns`, a partir do centro, com `team` ou sem time). Sem pontos (o `arena`),
+  `ArenaGame` espalha os times em volta do centro e renasce em qualquer ponto livre, como antes.
+- **Nascimento** num mapa com pontos: cada jogador começa num ponto livre do seu time (depois nos pontos
+  sem time, depois nos outros), o mais longe dos inimigos. Um ponto ocupado por uma árvore ou caixa do
+  enchimento usa o lugar livre mais perto (até 4 unidades, `freeSpotNear`). **Renascimento**: o ponto livre
+  mais longe do inimigo vivo mais próximo, entre os do time e os sem time; se ele ficar a menos de
+  `minSpawnRad` (25), vale qualquer ponto do mapa. Nunca na camada 1.
+- **Escolha no lobby**: `ArenaLobbyState.map`. Só o anfitrião escolhe (`ArenaHostSession.setMap`, só entre
+  os `rules.maps` do modo, só no lobby); os convidados veem o mapa escolhido, com os botões desligados.
+  Trocar de modo para um que não aceita o mapa volta ao primeiro mapa do modo. O mapa vai ao worker em
+  `startRound.map`; um mapa que o modo não aceita cai no primeiro.
+- Tamanho: o que o tick aguenta, até 200 de lado (medido em cada mapa, veja as notas em `docs/decisions/`).
+  Mapas não quadrados funcionam (o `rua_sem_saida` tem 150x130 jogáveis); `scale.small = scale.large`
+  nos mapas novos, então o tamanho não muda com o time.
+
+| Mapa | Tamanho jogável | Modos | Subterrâneo | Segredos |
+|---|---|---|---|---|
+| `arena` | 112 (140 no 3v3) | todos | não | não |
+| `rua_sem_saida` (Rua Sem Saída, inspirada em Nuketown, Call of Duty) | 150x130 | Deathmatch, Team Deathmatch, Gungame | porões das 2 mansões e 2 bunkers `bunker_structure_03` (uma escada para baixo em cada) | nenhum nesta leva (decisão 0010: só os que o jogo já tem) |
+
+Para rever um mapa sem rodar o jogo: `pnpm exec tsx scripts/arena-map-svg.ts [<id>] [--free]` escreve a
+planta em `docs/maps/<id>.svg` (chão e subterrâneo, grade de 10 unidades a partir do centro, pontos de
+nascimento numerados; `--free` mostra em vermelho onde um jogador cabe). Para andar no mapa sozinho, só em
+desenvolvimento: `http://localhost:3000/?arenaMap=<id>&bots=N` cria uma sala de treino (modo `training`,
+que não aparece no lobby: renasce em 3 s, sem placar, sem vitória) com N bots. O teste
+`tests/src/arenaMaps.test.ts` confere, por mapa, que os objetos do `layout` existem e estão dentro do mapa,
+que prédios e obstáculos não se sobrepõem, que cada ponto de nascimento está livre e que todos se ligam por
+caminho; `tests/src/arena.test.ts` confere o nascimento, o renascimento e as escadas.
 
 ## Rodando localmente
 
