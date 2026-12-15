@@ -2698,6 +2698,7 @@ export class Player extends BaseGameObject {
         killMsg.targetId = this.__id;
         killMsg.killed = true;
 
+        let creditedKiller: Player | undefined;
         const killCreditSource = params.killCreditSource
             ? params.killCreditSource
             : params.source;
@@ -2705,6 +2706,7 @@ export class Player extends BaseGameObject {
             this.killedBy = killCreditSource;
 
             if (killCreditSource !== this && killCreditSource.teamId !== this.teamId) {
+                creditedKiller = killCreditSource;
                 killCreditSource.killedIds.push(this.matchDataId);
                 killCreditSource.kills++;
 
@@ -2922,6 +2924,9 @@ export class Player extends BaseGameObject {
         // drop loot
         //
 
+        // modes without loot (see Game.allowsLoot) drop nothing
+        const dropsLoot = this.game.allowsLoot();
+
         this.weaponManager.setCurWeapIndex(GameConfig.WeaponSlot.Melee);
         for (let i = 0; i < GameConfig.WeaponSlot.Count; i++) {
             const weap = this.weapons[i];
@@ -2929,15 +2934,17 @@ export class Player extends BaseGameObject {
             const def = GameObjectDefs.typeToDef(weap.type);
             switch (def.type) {
                 case "gun":
-                    this.weaponManager.dropGun(i);
+                    if (dropsLoot) this.weaponManager.dropGun(i);
                     weap.type = "";
                     break;
                 case "melee":
                     if (def.noDropOnDeath || weap.type === "fists") break;
-                    this.game.lootBarn.addLoot(weap.type, this.pos, this.layer, 1, {
-                        pushSpeed: util.random(7.5, 11),
-                        dir: v2.randomUnit(),
-                    });
+                    if (dropsLoot) {
+                        this.game.lootBarn.addLoot(weap.type, this.pos, this.layer, 1, {
+                            pushSpeed: util.random(7.5, 11),
+                            dir: v2.randomUnit(),
+                        });
+                    }
                     weap.type = "fists";
                     break;
                 case "throwable":
@@ -2953,7 +2960,7 @@ export class Player extends BaseGameObject {
             }
 
             const amount = this.invManager.get(item);
-            if (amount > 0) {
+            if (amount > 0 && dropsLoot) {
                 this.game.lootBarn.addLoot(item, this.pos, this.layer, amount, {
                     pushSpeed: util.random(7.5, 11),
                     dir: v2.randomUnit(),
@@ -2965,7 +2972,7 @@ export class Player extends BaseGameObject {
             const type = this[item];
             if (!type) continue;
             const def = GameObjectDefs.typeToDef(type) as HelmetDef | ChestDef | BackpackDef;
-            if (!!(def as ChestDef).noDrop || def.level < 1) continue;
+            if (!!(def as ChestDef).noDrop || def.level < 1 || !dropsLoot) continue;
             this.game.lootBarn.addLoot(type, this.pos, this.layer, 1, {
                 pushSpeed: util.random(7.5, 11),
                 dir: v2.randomUnit(),
@@ -2974,7 +2981,7 @@ export class Player extends BaseGameObject {
 
         if (this.outfit) {
             const def = GameObjectDefs.typeToDef(this.outfit, "outfit");
-            if (!def.noDropOnDeath && !def.noDrop && this.outfit !== this.loadout.outfit) {
+            if (dropsLoot && !def.noDropOnDeath && !def.noDrop && this.outfit !== this.loadout.outfit) {
                 this.game.lootBarn.addLoot(this.outfit, this.pos, this.layer, 1, {
                     pushSpeed: util.random(7.5, 11),
                     dir: v2.randomUnit(),
@@ -3027,6 +3034,8 @@ export class Player extends BaseGameObject {
                 obj.onGoreRegionKill();
             }
         }
+
+        this.game.onPlayerKilled(this, creditedKiller, params);
 
         // Check for game over
         this.game.checkGameOver();
@@ -3856,7 +3865,7 @@ export class Player extends BaseGameObject {
 
     pickupTicker = 0;
     pickupLoot(obj: Loot) {
-        if (obj.destroyed) return;
+        if (obj.destroyed || !this.game.allowsLoot()) return;
 
         const def = GameObjectDefs.typeToDef(obj.type);
         if (
@@ -4344,7 +4353,7 @@ export class Player extends BaseGameObject {
     }
 
     dropItem(dropMsg: net.DropItemMsg): void {
-        if (this.dead) return;
+        if (this.dead || !this.game.allowsLoot()) return;
         if (this.game.map.perkMode && !this.role) return;
 
         const itemDef = GameObjectDefs.typeToDefSafe(dropMsg.item) as LootDef | undefined;
