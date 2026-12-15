@@ -1,0 +1,28 @@
+name: Bug
+description: Algo não funciona como deveria
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: O que acontece
+      description: O que você viu e o que esperava ver.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Como repetir
+      description: Passos, modo da arena e quantos jogadores.
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: Ambiente
+      description: Navegador, sistema, rede (LAN, direta, TURN), commit ou tag (v0.N).
+  - type: textarea
+    id: extra
+    attributes:
+      label: Logs ou imagens
+      description: Console do navegador, `arenaNetStats()`. Não cole segredos.

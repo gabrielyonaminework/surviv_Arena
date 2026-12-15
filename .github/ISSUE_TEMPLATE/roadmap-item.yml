@@ -1,0 +1,35 @@
+name: Item do roadmap
+description: Uma funcionalidade ou fundação do ROADMAP.md
+labels: ["roadmap"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Objetivo
+      description: O que este item entrega, em poucas linhas.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependências
+      description: Outros itens (issues) que precisam estar prontos antes. "Nenhuma" se não houver.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Critério de pronto
+      description: Como saber que acabou. Algo que dê para conferir.
+    validations:
+      required: true
+  - type: textarea
+    id: open
+    attributes:
+      label: Decisões em aberto
+      description: Escolhas de produto que são das pessoas. O agente não decide sozinho; pergunta aqui.
+  - type: textarea
+    id: decided
+    attributes:
+      label: Decisões tomadas
+      description: O que já foi decidido, com a data. Se virar regra do projeto, vira nota em docs/decisions/.
