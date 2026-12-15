@@ -19,6 +19,7 @@ Quando as Issues do GitHub forem ligadas, cada item deste arquivo vira uma issue
 - [x] M1: Deathmatch (2 a 4 jogadores) e Team Deathmatch (2 ou 3 por time) no lobby, uma rodada, 15 abates ou 8 min, renasce em 3 s, 2 s de proteção, sem gás (ver `ARENA.md`), commits 6e3c6931, 8d819e64 e f5432a18
 - [x] M1: overtime quando o Deathmatch ou o Team Deathmatch termina empatado no tempo (só os empatados, sem renascer, gás fecha em cerca de 60 s, último vivo vence, ver `ARENA.md`), commit 78af7522
 - [x] Repo preparado para agentes: `AGENTS.md`, `CONTRIBUTING.md` (fluxo de branches, merge com CI verde e revisão opcional), templates de PR e issue, CI em PR para dev e master, `CODEOWNERS`, `NOTICE.md`, `docs/decisions/` e script das issues, commits 9c410711, 409552df, cc5fade9, 7b3407fd, e999bc96 e 592d4c7a
+- [x] Hospedagem em casa: o IP público é descoberto sozinho (`arenaAutoPublicUrl`) e o link de convite acompanha a troca sem reiniciar a API; a porta 3000 aberta por UPnP é renovada antes de expirar (`arenaUpnp`, desligado por padrão), sem dependência nova (ver `HOSTING.md`, `ARENA.md` e `docs/decisions/0006-home-hosting.md`), commit 87a1e156
 
 ## Fundações
 
@@ -128,8 +129,6 @@ Hoje o jogo só mostra o nome de quem é do seu time (`client/src/objects/player
 - [ ] Ready perdido: quem entra e clica em Ready antes de o canal com o anfitrião abrir fica como
   "não pronto" (o clique é descartado)
 - [ ] TURN para redes com NAT restritivo (adiado: hoje só o STUN do Google)
-- [ ] IP residencial muda: hoje é preciso atualizar `arenaPublicUrl` à mão e reiniciar a API
-- [ ] A abertura da porta 3000 por UPnP expira em 12 h: renovar automaticamente enquanto o servidor roda
 
 ## Ordem sugerida
 

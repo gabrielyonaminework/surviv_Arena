@@ -263,6 +263,55 @@ sudo systemctl enable --now survev-api
 
 If you've done everything correctly, you should be able to access the server at `http://youriphere` (ex: `http://1.1.1.1`).
 
+### Hosting the arena at home (optional)
+
+Friends can join an arena room hosted on your home connection through `http://<your public ip>:3000`
+(the port served by `Caddyfile`, forwarded on your router). Two optional settings in
+`survev-config.hjson` take away the two chores of a home connection. Both are off by default.
+
+**The public IP changes.** The arena invite link uses `arenaPublicUrl`. Instead of editing it by hand and
+restarting the API, turn on the automatic mode:
+
+```hjson
+{
+    arenaAutoPublicUrl: {
+        enabled: true
+        // port friends connect to, default 3000
+        port: 3000
+    }
+}
+```
+
+The API looks up its public IP every 5 minutes (`intervalSeconds`) and uses the new address in the invite
+link without a restart. The lookup asks the router (when `arenaUpnp` is on), then the plain text
+services in `services` (default: `api.ipify.org`, `checkip.amazonaws.com`, `ipv4.icanhazip.com`), each
+with a `timeoutMs` limit of 3 s. If every source fails, the last address is kept and the API keeps working.
+If `arenaPublicUrl` is set, it always wins and nothing is looked up. The browser reads the address when the
+page loads, so reload the page after an IP change.
+
+**The UPnP port mapping expires.** Routers drop a UPnP port mapping after its lease (often 12 h). To let
+the API open and renew the port by itself:
+
+```hjson
+{
+    arenaUpnp: {
+        enabled: true
+        externalPort: 3000   // port opened on the router (TCP)
+        internalPort: 3000   // port of the web server on this machine
+    }
+}
+```
+
+The API asks the router for a 12 h lease (`leaseSeconds`), renews it every 6 h, retries after 1 minute if the
+router does not answer, and removes the mapping when you stop the API with Ctrl+C or SIGTERM. It maps only
+`externalPort` over TCP to this machine and never changes other mappings. If the router already has that
+port mapped to another machine, it refuses and the API logs a warning. If you opened the port by hand on the
+router, leave `arenaUpnp` off. If discovery fails (VPN or virtual network adapters), set `gatewayUrl` to the
+router description address, for example `http://192.168.0.1:5000/rootDesc.xml`.
+
+UPnP needs to be enabled on the router, and a router behind CGNAT (a shared provider address) cannot be
+reached from the internet either way.
+
 ### Bot setup (optional)
 
 Create a systemd unit file for the Bot

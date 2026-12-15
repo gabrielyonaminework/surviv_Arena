@@ -273,8 +273,22 @@ localStorage.setItem("survev_arena_ice_servers", JSON.stringify([
 ]));
 ```
 
-## Produção
+## Hospedagem em casa
 
+O link de convite usa `arenaPublicUrl`. Para quem hospeda em casa, duas opções de
+`survev-config.hjson` (ambas desligadas por padrão; detalhes em `HOSTING.md`):
+
+- `arenaAutoPublicUrl: { enabled: true }`: a API descobre o IP público sozinha a cada 5 minutos
+  (primeiro o roteador por UPnP, se `arenaUpnp` estiver ligado, depois serviços como `api.ipify.org`)
+  e passa a usar o IP novo no link de convite, sem reiniciar. Se `arenaPublicUrl` estiver preenchido,
+  ele vence e nada é consultado. Se a consulta falhar, vale o último endereço.
+- `arenaUpnp: { enabled: true }`: a API abre a porta (`externalPort`, 3000) no roteador por UPnP,
+  renova o mapeamento na metade do prazo (12 h por padrão) e o remove ao encerrar.
+
+O endereço é lido quando a página carrega; depois de uma troca de IP, recarregue a página. O código
+está em `server/src/api/publicUrl.ts` e `server/src/api/upnp.ts`, sem dependência nova.
+
+## Produção
 O `nginx.conf` do repositório já encaminha o WebSocket `/arena_signal` para o servidor de API,
 como faz com `/team_v2`.
 
