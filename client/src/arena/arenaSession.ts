@@ -15,6 +15,8 @@ import {
     type ArenaPlayerInfo,
     type ArenaRoundPlayer,
     type ArenaRoundResult,
+    type ArenaScoreboard,
+    arenaStartProblem,
     type ArenaTeam,
     type FromWorkerMsg,
     isArenaKit,
@@ -35,6 +37,8 @@ import {
 
 export interface ArenaSessionEvents {
     onLobby(state: ArenaLobbyState, youId: string): void;
+    /** the kills / time of the round changed (`session.scoreboard`) */
+    onScore(): void;
     onStartRound(createConnection: () => Connection, joinToken: string, round: number): void;
     onClosed(reason: string): void;
     onStatus(text: string): void;
@@ -172,6 +176,8 @@ export abstract class ArenaSession {
         phase: "lobby",
     };
     closed = false;
+    /** kills and time of the round in progress, only on modes that score by kills */
+    scoreboard: ArenaScoreboard | undefined;
 
     constructor(readonly events: ArenaSessionEvents) {}
 
@@ -508,6 +514,12 @@ export class ArenaHostSession extends ArenaSession {
                 this.perfTickSum += msg.perf.tickMs;
                 this.perfMaxTick = Math.max(this.perfMaxTick, msg.perf.maxTickMs);
                 break;
+            case "score":
+                if (msg.score.round !== this.state.round || this.state.phase === "lobby") break;
+                this.scoreboard = msg.score;
+                for (const peer of this.peers.values()) this.sendCtl(peer, { t: "score", score: msg.score });
+                this.events.onScore();
+                break;
             case "roundOver":
                 this.onRoundOver(msg.round, msg.winner);
                 break;
@@ -596,11 +608,8 @@ export class ArenaHostSession extends ArenaSession {
     }
 
     canStart(): string | true {
-        const size = ArenaModeTeamSize[this.state.mode];
-        if (this.teams.some((team) => this.playersInTeam(team) !== size)) {
-            if (this.state.mode === "1v1v1") return "Free for all needs 3 players";
-            return `Each team needs ${size} player${size > 1 ? "s" : ""}`;
-        }
+        const problem = arenaStartProblem(this.state.mode, this.teams.map((team) => this.playersInTeam(team)));
+        if (problem) return problem;
         if (this.state.players.some((p) => !p.ready)) {
             return "Waiting for everyone to be ready";
         }
@@ -625,6 +634,7 @@ export class ArenaHostSession extends ArenaSession {
         this.state.score = emptyScore(this.state.mode);
         this.state.round = 0;
         this.state.winner = undefined;
+        this.scoreboard = undefined;
         for (const p of this.state.players) {
             if (p.id !== "host") p.ready = false;
         }
@@ -641,6 +651,7 @@ export class ArenaHostSession extends ArenaSession {
 
         this.state.round++;
         this.state.phase = "playing";
+        this.scoreboard = undefined;
         const round = this.state.round;
 
         this.applyNextKits();
@@ -700,9 +711,15 @@ export class ArenaHostSession extends ArenaSession {
         if (winner !== -1) this.state.score[winner]++;
         this.state.lastRoundWinner = winner;
 
-        const matchWinner = this.state.score.findIndex((s) => s >= getArenaRules(this.state.mode).roundsToWin);
+        const roundsToWin = getArenaRules(this.state.mode).roundsToWin;
+        const matchWinner = this.state.score.findIndex((s) => s >= roundsToWin);
         if (matchWinner !== -1) {
             this.finishMatch(matchWinner);
+            return;
+        }
+        // a match of a single round ends on a draw too, replaying it would be another full round
+        if (roundsToWin === 1 && winner === -1) {
+            this.finishMatch(-1);
             return;
         }
 
@@ -718,7 +735,7 @@ export class ArenaHostSession extends ArenaSession {
         return Math.max(0, this.state.score.indexOf(best));
     }
 
-    private finishMatch(winner: ArenaTeam) {
+    private finishMatch(winner: ArenaRoundResult) {
         this.state.phase = "finished";
         this.state.winner = winner;
         this.broadcastLobby();
@@ -905,6 +922,10 @@ export class ArenaGuestSession extends ArenaSession {
                 );
                 break;
             }
+            case "score":
+                this.scoreboard = msg.score;
+                this.events.onScore();
+                break;
             case "kick":
                 this.close(msg.reason);
                 break;
