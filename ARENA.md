@@ -1,4 +1,4 @@
-# Modo Arena (1v1 · 2v2 · 3v3 · 1v1v1 · Deathmatch · Team Deathmatch · Gungame, peer to peer)
+# Modo Arena (1v1 · 2v2 · 3v3 · 1v1v1 · Deathmatch · Team Deathmatch · Gungame · Augments, peer to peer)
 
 Partidas curtas por rodadas em mapas pequenos. Quem cria a sala hospeda a partida no próprio
 navegador; os outros jogadores conectam direto nele via WebRTC. O servidor só é usado para os
@@ -20,6 +20,8 @@ Modos:
   "Deathmatch e Team Deathmatch" abaixo).
 - **Gungame**: free for all (2 a 4 jogadores) com renascimento; cada abate troca a sua arma pela
   próxima da lista de 12, e vence quem abater com a faca (veja a seção "Gungame" abaixo).
+- **Augments 1v1** e **Augments 2v2**: como o 1v1 e o 2v2, mas entre as rodadas cada jogador escolhe
+  1 de 3 melhorias que valem até o fim da partida (veja a seção "Augments" abaixo).
 
 Regras:
 
@@ -30,7 +32,8 @@ Regras:
 - O gás fecha rápido (a rodada dura no máximo ~1:30).
 - A rodada termina quando só sobra um time vivo (nos modos em equipe, jogadores derrubados podem
   ser reanimados, como no modo normal). Se todos morrerem juntos, é empate.
-- Vence a partida quem ganhar 3 rodadas. Entre as rodadas há 6 segundos de intervalo.
+- Vence a partida quem ganhar 3 rodadas. Entre as rodadas há 6 segundos de intervalo (15 s nos modos
+  com augments, para escolher a melhoria).
 
 Kits disponíveis: Assault (AK-47 + M870), Marksman (Mosin + MP5), CQB (SPAS-12 + Vector) e
 Rifleman (SCAR-H + MP220). Eles ficam em `client/src/arena/arenaTypes.ts` (`ArenaKits`).
@@ -97,6 +100,8 @@ interface ArenaRules {
     overtime?: { gasStages: StageData[] }; // o que acontece quando `victory` pede overtime (veja abaixo)
     levels?: ArenaLevels; // níveis por abate (Gungame, veja abaixo)
     noLoot?: boolean; // sem itens no chão: os mortos não largam nada e ninguém pega ou larga itens
+    augments?: boolean; // o jogador escolhe 1 de 3 augments entre as rodadas (veja "Augments")
+    intermission?: number; // segundos entre as rodadas (`ARENA_ROUND_INTERVAL`, 6, quando não existe)
     loadout(player, arenaPlayer, level): void; // o que o jogador recebe ao entrar na rodada; level é 0 sem `levels`
     // time vencedor, -1 empate, { overtime: times } para prorrogar, undefined para seguir
     victory(round: ArenaRoundView): ArenaRoundResult | { overtime: ArenaTeam[] } | undefined;
@@ -285,6 +290,63 @@ Ganchos genéricos que o modo adicionou (os outros modos não mudam):
   jogo. `killer` é quem recebe o abate (indefinido em suicídio, gás e abate no próprio time).
   `ArenaGame` o usa para subir e descer níveis.
 - `Game.allowsLoot()` (padrão `true`).
+
+## Augments
+
+Modos `aug1v1` e `aug2v2` (função `augmentRules` em `arenaRules.ts`): o 1v1 e o 2v2 clássicos mais
+**1 de 3 melhorias entre as rodadas**. Decisões em `docs/decisions/0008-augments.md`; o estudo dos
+efeitos que o motor já tem e das ideias que ficaram para depois, em `docs/design/augments-effects.md`.
+
+- **Escolha:** quando uma rodada termina e a partida continua, o anfitrião sorteia **3 augments
+  diferentes para cada jogador** (sem os que já chegaram ao limite) e abre o intervalo de **15 s**
+  (`AUGMENT_INTERMISSION`). O jogador clica em um dos cartões, na tela da partida ou na do lobby. Quem
+  não escolhe a tempo recebe um dos 3 ao acaso (`AugmentDraft.autoPick`, antes de a rodada começar).
+- **Acúmulo:** a escolha vale da rodada seguinte até o fim da partida e soma com as anteriores. O
+  mesmo augment pode ser escolhido outra vez até o seu limite (`max`). Uma partida nova (e voltar ao
+  lobby) zera tudo. Quem sai da sala perde os seus.
+- **Sem raridades.** Atributos (`kind: "attribute"`) e efeitos (`kind: "effect"`) aparecem iguais.
+- **Escondido:** o estado dos augments fica só no anfitrião (`AugmentDraft`, em `ArenaHostSession`).
+  O que vai pela rede é a mensagem `augments` (`ArenaCtlMsg`) **só para o dono**, com as suas
+  escolhas e opções (o convidado responde com `pickAugment`). O `ArenaLobbyState` e o placar, que todos
+  recebem, não têm nada de augments. Os augments também não usam perks, papéis nem tamanho, que o
+  jogo base manda a quem vê o jogador. O adversário vê só o que o jogo já mostra (um jogador
+  lento, a pressa, uma explosão).
+- **Aplicação:** `ArenaRoundPlayer.augments` leva as escolhas ao worker do anfitrião; o
+  `loadout` do modo (`giveAugmentKit`) dá o kit e chama `applyAugments`
+  (`client/src/arena/augmentEffects.ts`), que também envolve `damage`, `recalculateSpeed` e
+  `doAction` de cada `Player` da partida. `ArenaGame.update` chama `updateAugments` (regeneração e
+  fogo). O servidor do jogo (`server/`) não mudou. O efeito vale na rodada que começa (roda de novo
+  quando o `loadout` roda, por exemplo num renascimento).
+
+Catálogo v1 (`AugmentCatalog` e `AugmentValues` em `client/src/arena/augments.ts`; o número é por
+nível, e o limite é o de níveis):
+
+| Augment | Efeito | Limite |
+|---|---|---|
+| Thick Skin | recebe 8% menos dano (não vale para o gás) | 3 |
+| Blast Ward | recebe 30% menos dano de explosão | 2 |
+| Fleet Foot | 6% mais velocidade | 3 |
+| Adrenaline Rush | começa a rodada com 25 de adrenalina | 3 |
+| Quick Hands | recarrega 15% mais rápido | 3 |
+| Field Medic | usa itens de cura 25% mais rápido | 2 |
+| SMG Training | 10% mais dano com armas de 9mm, .45 e .50 | 3 |
+| Rifle Training | 10% mais dano com armas de 5.56, 7.62 e .308 | 3 |
+| Shotgun Training | 10% mais dano com armas de 12 gauge | 3 |
+| Supply Cache | começa com mais 5 bandagens e 1 kit de saúde (até o que a mochila leva) | 3 |
+| Grenadier | começa com mais 1 granada de fragmentação | 3 |
+| Regeneration | cura 0,6 de vida por segundo | 3 |
+| Vampirism | cura 10% do dano causado a inimigos | 3 |
+| Frostbite | o acerto deixa o inimigo lento por 0,6 s (mais 0,4 s no nível 2) | 2 |
+| Incendiary Rounds | o acerto queima: 4 de dano por segundo por 3 s por nível, ignora colete | 2 |
+| Bloodlust | o abate cura 25 de vida e dá 2 s de pressa | 2 |
+| Death Blast | o abate faz uma explosão pequena onde o inimigo caiu | 1 |
+| Second Wind | 1 vez por rodada, se um golpe deixa a vida abaixo de 25, cura 35 | 2 |
+
+Para criar um augment: uma entrada em `AugmentCatalog` e os números em `AugmentValues` (o mesmo `id`),
+e o efeito em `augmentEffects.ts`. O teste confere que o catálogo e os números batem.
+
+Limites: não há vida máxima maior (a vida do `Player` é limitada a 100 e a tela só conhece 100); o
+fogo não tem sprite; no 2v2 o abate conta quando o inimigo é derrubado.
 
 ## Rodando localmente
 

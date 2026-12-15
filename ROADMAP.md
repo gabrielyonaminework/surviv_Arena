@@ -124,8 +124,21 @@ Cada abate troca a arma do jogador pela próxima de uma lista; vence quem fizer 
 Entre as rodadas, cada jogador escolhe 1 de 3 melhorias que se acumulam durante a partida.
 
 - Depende de: F2. Pode usar o renascimento (F1), mas também funciona por rodadas, como a Arena atual.
-- Em aberto: catálogo de augments (atributos, armas, habilidades); quando a escolha aparece (entre
-  rodadas, a cada N abates); se os adversários veem os augments escolhidos; raridades.
+- Decidido: a escolha aparece **entre as rodadas**: cada jogador recebe 3 opções sorteadas só para ele,
+  escolhe 1 e a escolha vale na rodada seguinte, somando com as anteriores; uma partida nova zera. Os
+  **adversários não veem** os augments (nem os colegas): as opções e as escolhas ficam no anfitrião e
+  cada jogador recebe só as suas. **Sem raridades.** Catálogo v1 com 18 augments (12 atributos e 6
+  efeitos, em `client/src/arena/augments.ts`, fácil de editar; lista no `ARENA.md`): Thick Skin,
+  Blast Ward, Fleet Foot, Adrenaline Rush, Quick Hands, Field Medic, SMG, Rifle e Shotgun Training,
+  Supply Cache, Grenadier, Regeneration, Vampirism, Frostbite, Incendiary Rounds, Bloodlust, Death
+  Blast e Second Wind. Os efeitos que o motor já tem e as ideias que ficaram para depois estão em
+  `docs/design/augments-effects.md`.
+- Decidido por bom senso: dois modos novos, **Augments 1v1** e **Augments 2v2** (`aug1v1` e
+  `aug2v2`), que são o 1v1 e o 2v2 com `augments: true` em `ArenaRules` (mais simples que um seletor
+  no lobby: os modos clássicos ficam iguais); intervalo de **15 s** (era 6 s) e, se o jogador não
+  escolher a tempo, sai uma das 3 opções ao acaso; o mesmo augment pode repetir até um limite (1 a 3
+  vezes); sem vida máxima maior (o jogo limita a 100), no lugar vieram Thick Skin e Regeneration. Nota
+  `docs/decisions/0008-augments.md`.
 
 ### M4. Arena PvE
 
