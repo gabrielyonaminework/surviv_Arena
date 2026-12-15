@@ -55,13 +55,15 @@ IA de jogo. Os bots precisam ser feitos do zero.
 
 ## Modos
 
-### M1. Deathmatch
+### M1. Deathmatch e Team Deathmatch
 
 Renascimento liberado; vence quem chegar a N abates ou tiver mais abates quando o tempo acabar.
+São dois modos separados no lobby: **Deathmatch** (todos contra todos) e **Team Deathmatch** (em
+times, os abates do time somam).
 
 - Depende de: F1, F2.
-- Em aberto: N abates e tempo; tempo para renascer; proteção ao nascer; se o gás fecha; em times ou
-  todos contra todos.
+- Decidido: 15 abates vencem; tempo máximo de 8 minutos; renasce após 3 s; 2 s sem levar dano ao
+  nascer; o gás não fecha.
 
 ### M2. Gungame gradual
 
