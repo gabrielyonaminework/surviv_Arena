@@ -837,6 +837,9 @@ export class Player extends BaseGameObject {
     lastStandEffect = false;
     lastStandEffectTicker = 0;
 
+    /** seconds left of the protection that makes the player take no damage, see `protect` */
+    protectionTicker = 0;
+
     // if hit by snowball, potato, or coconut: slowed down for "x" seconds
     frozenTicker = 0;
     frozen = false;
@@ -2132,6 +2135,8 @@ export class Player extends BaseGameObject {
 
         const oldLastStandEffect = this.lastStandEffect;
 
+        if (this.protectionTicker > 0) this.protectionTicker -= dt;
+
         if (this.lastStandEffectTicker > 0) {
             this.lastStandEffect = true;
             this.lastStandEffectTicker -= dt;
@@ -2418,6 +2423,7 @@ export class Player extends BaseGameObject {
         if (this.debug.godMode) return;
         if (this._health < 0) this._health = 0;
         if (this.dead) return;
+        if (this.protectionTicker > 0) return;
         if (this.downed && this.downedDamageTicker > 0) return;
         // cobalt players on role picker menu
         if (this.game.map.perkMode && !this.role) return;
@@ -3032,6 +3038,17 @@ export class Player extends BaseGameObject {
     }
 
     /**
+     * Makes the player take no damage for `seconds`. It is shown with the blue particles of
+     * the last stand effect, which the client already draws (no new network field).
+     * Only the P2P arena modes call this (spawn protection).
+     */
+    protect(seconds: number): void {
+        this.protectionTicker = seconds;
+        this.lastStandEffectTicker = seconds;
+        this.setDirty();
+    }
+
+    /**
      * Brings a dead player back to the game in the same object, as if it had just joined:
      * full health, the default items (the game then hands out its loadout), no effects,
      * standing at `pos`. Its kills, damage and name stay, and so do its group and team.
@@ -3076,6 +3093,7 @@ export class Player extends BaseGameObject {
         this.healEffectTicker = 0;
         this.lastStandEffect = false;
         this.lastStandEffectTicker = 0;
+        this.protectionTicker = 0;
         this.frozen = false;
         this.frozenTicker = 0;
         this.frozenOri = 0;
