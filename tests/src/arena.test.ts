@@ -1,9 +1,8 @@
 import { describe, expect, test } from "vitest";
+import { type ArenaRules, eliminationVictory, getArenaRules, giveArenaKit } from "../../client/src/arena/arenaRules.ts";
 import {
     ARENA_ROUND_COUNTDOWN,
     type ArenaMode,
-    ArenaModeTeamCount,
-    ArenaModeTeamSize,
     type ArenaRoundPlayer,
     type ArenaRoundResult,
 } from "../../client/src/arena/arenaTypes.ts";
@@ -12,7 +11,7 @@ import { Config } from "../../server/src/config.ts";
 import type { Client } from "../../server/src/game/client.ts";
 import type { Player } from "../../server/src/game/objects/player.ts";
 import { NoOpSocket } from "../../server/src/game/socket.ts";
-import { GameConfig } from "../../shared/gameConfig.ts";
+import { GameConfig, GasMode } from "../../shared/gameConfig.ts";
 import * as net from "../../shared/net/net.ts";
 import { v2 } from "../../shared/utils/v2.ts";
 import "./testHelpers.ts";
@@ -21,10 +20,11 @@ Config.logging.logDate = false;
 Config.logging.debugLogs = false;
 Config.logging.infoLogs = false;
 
-function createArena(mode: ArenaMode, kits: string[] = []) {
-    const size = ArenaModeTeamSize[mode];
+function createArena(modeOrRules: ArenaMode | ArenaRules, kits: string[] = []) {
+    const rules = typeof modeOrRules === "string" ? getArenaRules(modeOrRules) : modeOrRules;
+    const size = rules.teamSize;
     const players: ArenaRoundPlayer[] = [];
-    for (let i = 0; i < size * ArenaModeTeamCount[mode]; i++) {
+    for (let i = 0; i < size * rules.teamCount; i++) {
         players.push({
             id: `p${i}`,
             joinToken: `token-${i}`,
@@ -33,7 +33,7 @@ function createArena(mode: ArenaMode, kits: string[] = []) {
         });
     }
     const results: ArenaRoundResult[] = [];
-    const game = new ArenaGame("arena-test", mode, 1, players, (winner) => results.push(winner));
+    const game = new ArenaGame("arena-test", rules, 1, players, (winner) => results.push(winner));
     return { game, players, results };
 }
 
@@ -242,5 +242,105 @@ describe("Arena game", () => {
         kill(b, c);
         expect(game.over).toBe(true);
         expect(results).toEqual([2]);
+    });
+});
+
+describe("Arena rules", () => {
+    // a mode declared only by its rules: the first team to kill anyone wins the round
+    const firstBlood: ArenaRules = {
+        ...getArenaRules("2v2"),
+        id: "first-blood",
+        victory: (round) => {
+            const winner = round.kills.findIndex((k) => k >= 1);
+            return winner === -1 ? undefined : winner;
+        },
+    };
+
+    test("Built-in modes keep the elimination rules", () => {
+        for (const mode of ["1v1", "2v2", "3v3", "1v1v1"] as const) {
+            const rules = getArenaRules(mode);
+            expect(rules.victory).toBe(eliminationVictory);
+            expect(rules.loadout).toBe(giveArenaKit);
+            expect(rules.respawn).toEqual({ type: "none" });
+            expect(rules.mapName).toBe("arena");
+            expect(rules.gas).toBe(true);
+            expect(rules.roundsToWin).toBe(3);
+        }
+        expect(getArenaRules("2v2").teamSize).toBe(2);
+        expect(getArenaRules("1v1v1").teamCount).toBe(3);
+    });
+
+    test("Elimination victory", () => {
+        expect(eliminationVictory({ aliveTeams: [0, 1], kills: [0, 0], elapsed: 0 })).toBe(undefined);
+        expect(eliminationVictory({ aliveTeams: [1], kills: [0, 0], elapsed: 0 })).toBe(1);
+        expect(eliminationVictory({ aliveTeams: [], kills: [0, 0], elapsed: 0 })).toBe(-1);
+    });
+
+    test("A mode with its own victory rule ends the round by its own terms", () => {
+        const { game, players, results } = createArena(firstBlood);
+        const [a1, _a2, b1] = joinAll(game, players);
+        game.step(ARENA_ROUND_COUNTDOWN + 0.5);
+
+        // one kill, three players still alive: elimination would keep going
+        kill(b1, a1);
+        expect(game.over).toBe(true);
+        expect(results).toEqual([0]);
+    });
+
+    test("Victory rule sees the kills of each team", () => {
+        const views: number[][] = [];
+        const rules: ArenaRules = {
+            ...getArenaRules("2v2"),
+            victory: (round) => {
+                views.push([...round.kills]);
+                return undefined;
+            },
+        };
+        const { game, players } = createArena(rules);
+        const [a1, a2, b1, b2] = joinAll(game, players);
+        game.step(ARENA_ROUND_COUNTDOWN + 0.5);
+
+        kill(b1, a1);
+        kill(a2, b2);
+        expect(views.at(-1)).toEqual([1, 1]);
+        expect(game.over).toBe(false);
+    });
+
+    test("Loadout rule decides what players get", () => {
+        const given: string[] = [];
+        const rules: ArenaRules = {
+            ...getArenaRules("1v1"),
+            loadout: (player, arenaPlayer) => {
+                given.push(arenaPlayer.id);
+                // same fixed weapon for everybody, whatever kit was picked
+                player.weaponManager.setWeapon(0, "mp5", 30);
+            },
+        };
+        const { game, players } = createArena(rules, ["marksman", "cqb"]);
+        const [a, b] = joinAll(game, players);
+        expect(given).toEqual(["p0", "p1"]);
+        expect(a.weapons[0].type).toBe("mp5");
+        expect(b.weapons[0].type).toBe("mp5");
+    });
+
+    test("Gas rule decides if the gas closes", () => {
+        const withGas = createArena("1v1");
+        joinAll(withGas.game, withGas.players);
+        withGas.game.step(ARENA_ROUND_COUNTDOWN + 0.5);
+        expect(withGas.game.gas.mode).not.toBe(GasMode.Inactive);
+
+        const noGas = createArena({ ...getArenaRules("1v1"), gas: false });
+        joinAll(noGas.game, noGas.players);
+        noGas.game.step(ARENA_ROUND_COUNTDOWN + 0.5);
+        expect(noGas.game.started).toBe(true);
+        expect(noGas.game.gas.mode).toBe(GasMode.Inactive);
+    });
+
+    test("Team layout comes from the rules", () => {
+        const { game, players } = createArena({ ...getArenaRules("1v1"), id: "four-way", teamCount: 4 });
+        expect(players.length).toBe(4);
+        expect(game.teamCount).toBe(4);
+        const joined = joinAll(game, players);
+        expect(new Set(joined.map((p) => p.teamId)).size).toBe(4);
     });
 });

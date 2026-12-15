@@ -1,29 +1,17 @@
 import { Game, type JoinTokenData } from "../../../../server/src/game/game.ts";
 import type { Group } from "../../../../server/src/game/group.ts";
 import type { Player } from "../../../../server/src/game/objects/player.ts";
-import { GameObjectDefs } from "../../../../shared/defs/register.ts";
-import { GameConfig, TeamMode } from "../../../../shared/gameConfig.ts";
+import { TeamMode } from "../../../../shared/gameConfig.ts";
 import { util } from "../../../../shared/utils/util.ts";
 import { v2, type Vec2 } from "../../../../shared/utils/v2.ts";
-import {
-    ARENA_ROUND_COUNTDOWN,
-    type ArenaMode,
-    ArenaModeTeamCount,
-    type ArenaRoundPlayer,
-    type ArenaRoundResult,
-    type ArenaTeam,
-    getArenaKit,
-} from "../arenaTypes.ts";
+import type { ArenaRoundView, ArenaRules } from "../arenaRules.ts";
+import { ARENA_ROUND_COUNTDOWN, type ArenaRoundPlayer, type ArenaRoundResult, type ArenaTeam } from "../arenaTypes.ts";
 
-type InventoryItem = Parameters<Player["invManager"]["set"]>[0];
-
-const ArenaModeToTeamMode: Record<ArenaMode, TeamMode> = {
-    "1v1": TeamMode.Solo,
-    "2v2": TeamMode.Duo,
-    "3v3": TeamMode.Squad,
-    // free for all, every player is its own team
-    "1v1v1": TeamMode.Solo,
-};
+/** Teams of 1 are every player for itself, and the map grows with the team size */
+function teamModeOf(teamSize: number) {
+    if (teamSize <= 1) return TeamMode.Solo;
+    return teamSize === 2 ? TeamMode.Duo : TeamMode.Squad;
+}
 
 /** Max seconds to wait for every player to connect before starting anyway */
 const JOIN_TIMEOUT = 15;
@@ -31,9 +19,11 @@ const JOIN_TIMEOUT = 15;
 /**
  * A regular survev Game with arena rules:
  * - Only the players of the match can join (one join token per player)
- * - Each team spawns evenly spread around a small map with a fixed kit
+ * - Each team spawns evenly spread around a small map
  * - The round starts when everyone joined, after a short countdown where players are frozen
- * - The round ends when only one team is left alive (or nobody, which is a draw)
+ *
+ * What changes from one mode to another (loadout, victory, gas, map, team layout) comes from
+ * the `ArenaRules` the game is created with, see `arenaRules.ts`.
  */
 export class ArenaGame extends Game {
     readonly arenaPlayers: ArenaRoundPlayer[];
@@ -56,18 +46,18 @@ export class ArenaGame extends Game {
 
     constructor(
         id: string,
-        mode: ArenaMode,
+        readonly rules: ArenaRules,
         round: number,
         players: ArenaRoundPlayer[],
         readonly onRoundOver: (winner: ArenaRoundResult) => void,
     ) {
         super(id, {
-            mapName: "arena",
-            teamMode: ArenaModeToTeamMode[mode],
+            mapName: rules.mapName,
+            teamMode: teamModeOf(rules.teamSize),
         });
         this.arenaPlayers = players;
         this.round = round;
-        this.teamCount = ArenaModeTeamCount[mode];
+        this.teamCount = rules.teamCount;
 
         // we control when the round starts
         this.preventStart = true;
@@ -112,7 +102,7 @@ export class ArenaGame extends Game {
         this._slotByPlayer.set(player, slot);
 
         this._moveToTeamSpawn(player, arenaPlayer.team);
-        this._giveKit(player, arenaPlayer.kit);
+        this.rules.loadout(player, arenaPlayer);
         this._registerPendingSpectators();
     }
 
@@ -162,48 +152,6 @@ export class ArenaGame extends Game {
         player.setDirty();
     }
 
-    private _giveKit(player: Player, kitId: string) {
-        const kit = getArenaKit(kitId);
-
-        player.backpack = kit.backpack;
-        player.helmet = kit.helmet;
-        player.chest = kit.chest;
-
-        for (const [item, amount] of Object.entries(kit.items)) {
-            if (!player.invManager.isValid(item)) continue;
-            player.invManager.set(item as InventoryItem, amount);
-        }
-
-        if (player.invManager.isValid(kit.scope)) {
-            player.invManager.set(kit.scope as InventoryItem, 1);
-            player.scope = kit.scope;
-        }
-
-        for (let slot = 0; slot < kit.weapons.length; slot++) {
-            const type = kit.weapons[slot];
-            const def = GameObjectDefs.typeToDefSafe(type);
-            if (!def) continue;
-
-            if (def.type === "gun") {
-                const ammoType = def.ammo as InventoryItem;
-                if (player.invManager.isValid(ammoType)) {
-                    player.invManager.set(ammoType, player.invManager.getMaxCapacity(ammoType));
-                }
-                player.weaponManager.setWeapon(slot, type, def.maxClip);
-            } else if (def.type === "melee") {
-                player.weaponManager.setWeapon(GameConfig.WeaponSlot.Melee, type, 0);
-            }
-        }
-
-        player.weaponManager.showNextThrowable();
-        player.weaponManager.setCurWeapIndex(GameConfig.WeaponSlot.Primary, true);
-        player.inventoryDirty = true;
-        player.weapsDirty = true;
-        player.zoomDirty = true;
-        player.recalculateScale();
-        player.setDirty();
-    }
-
     private _freezePlayers() {
         for (const player of this.playerBarn.players) {
             player.moveLeft = false;
@@ -233,7 +181,7 @@ export class ArenaGame extends Game {
                 this.countdown -= step;
                 if (this.countdown <= 0) {
                     this.started = true;
-                    this.gas.advanceGasStage();
+                    if (this.rules.gas) this.gas.advanceGasStage();
                 }
             }
 
@@ -243,9 +191,8 @@ export class ArenaGame extends Game {
         super.update(dt);
     }
 
-    override checkGameOver() {
-        if (this.over || !this.started) return;
-
+    /** What the victory rule sees of the round right now */
+    private _roundView(): ArenaRoundView {
         const aliveTeams = new Set<ArenaTeam>();
         for (const player of this.playerBarn.livingPlayers) {
             if (player.dead) continue;
@@ -253,10 +200,24 @@ export class ArenaGame extends Game {
             if (team !== undefined) aliveTeams.add(team);
         }
 
-        if (aliveTeams.size > 1) return;
+        const kills = new Array<number>(this.teamCount).fill(0);
+        for (const player of this.playerBarn.players) {
+            const team = this.getArenaTeam(player);
+            if (team !== undefined) kills[team] += player.kills;
+        }
+
+        return { aliveTeams: [...aliveTeams], kills, elapsed: this.startedTime };
+    }
+
+    // shortcut: only called when a player dies or leaves, so a rule that ends the round on a
+    // timer (deathmatch) also needs a call from update()
+    override checkGameOver() {
+        if (this.over || !this.started) return;
+
+        const winner = this.rules.victory(this._roundView());
+        if (winner === undefined) return;
 
         this.over = true;
-        const winner: ArenaRoundResult = aliveTeams.size === 1 ? [...aliveTeams][0] : -1;
 
         const winnerPlayer = this.playerBarn.livingPlayers.find((p) => {
             return !p.dead && this.getArenaTeam(p) === winner;

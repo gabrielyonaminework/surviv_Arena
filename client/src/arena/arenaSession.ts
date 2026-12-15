@@ -2,10 +2,10 @@ import type { Connection } from "../../../shared/net/connection.ts";
 import { api } from "../api.ts";
 import { LocalConnection, RtcConnection } from "./arenaConnections.ts";
 import { NET_SAMPLE_MS, NetSampler, registerNetStats, unregisterNetStats } from "./arenaNetStats.ts";
+import { getArenaRules } from "./arenaRules.ts";
 import {
     ARENA_MAX_SPECTATORS,
     ARENA_ROUND_INTERVAL,
-    ARENA_ROUNDS_TO_WIN,
     type ArenaCtlMsg,
     type ArenaLobbyState,
     type ArenaMode,
@@ -700,7 +700,7 @@ export class ArenaHostSession extends ArenaSession {
         if (winner !== -1) this.state.score[winner]++;
         this.state.lastRoundWinner = winner;
 
-        const matchWinner = this.state.score.findIndex((s) => s >= ARENA_ROUNDS_TO_WIN);
+        const matchWinner = this.state.score.findIndex((s) => s >= getArenaRules(this.state.mode).roundsToWin);
         if (matchWinner !== -1) {
             this.finishMatch(matchWinner);
             return;

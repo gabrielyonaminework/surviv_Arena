@@ -1,10 +1,10 @@
 import type { Connection } from "../../../shared/net/connection.ts";
 import { formatNet, NetPathLabels } from "./arenaNetStats.ts";
+import { getArenaRules } from "./arenaRules.ts";
 import { ArenaGuestSession, ArenaHostSession, type ArenaSession } from "./arenaSession.ts";
 import {
     ARENA_MAX_SPECTATORS,
     ARENA_ROUND_INTERVAL,
-    ARENA_ROUNDS_TO_WIN,
     ArenaKits,
     type ArenaLobbyState,
     type ArenaMode,
@@ -629,7 +629,9 @@ export class ArenaUi {
                <input class="arena-input arena-link" data-act="select-link" readonly value="${
                 esc(this.inviteLink())
             }" />
-               <div class="arena-sub">Click the code to copy the invite link · first to ${ARENA_ROUNDS_TO_WIN} rounds wins</div>`
+               <div class="arena-sub">Click the code to copy the invite link · first to ${
+                getArenaRules(state.mode).roundsToWin
+            } rounds wins</div>`
             : "";
 
         return `

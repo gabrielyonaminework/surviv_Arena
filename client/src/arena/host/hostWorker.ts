@@ -14,6 +14,7 @@
 import type { Client } from "../../../../server/src/game/client.ts";
 import { ClientSocket } from "../../../../server/src/game/socket.ts";
 import type { GameWsDisconnectReason } from "../../../../shared/types/api.ts";
+import { getArenaRules } from "../arenaRules.ts";
 import type { FromWorkerMsg, ToWorkerMsg } from "../arenaTypes.ts";
 import { ArenaGame } from "./arenaGame.ts";
 import { Config } from "./serverConfig.ts";
@@ -72,7 +73,7 @@ self.onmessage = (e: MessageEvent<ToWorkerMsg>) => {
                 const round = msg.round;
                 game = new ArenaGame(
                     `arena-${round}-${Math.random().toString(16).slice(2)}`,
-                    msg.mode,
+                    getArenaRules(msg.mode),
                     round,
                     msg.players,
                     (winner) => {
