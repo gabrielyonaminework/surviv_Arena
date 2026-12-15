@@ -3,6 +3,7 @@
  * Kept free of DOM / node imports so the worker can import it too.
  */
 
+import type { ArenaBotLevel } from "./arenaBots.ts";
 import type { ArenaAugmentView } from "./augments.ts";
 
 export type ArenaMode =
@@ -167,12 +168,14 @@ export function getArenaKit(id: string): ArenaKit {
 
 /** A player slot inside an arena match */
 export interface ArenaPlayerInfo {
-    /** peer id, "host" for the host */
+    /** peer id, "host" for the host, "bot-N" for a bot */
     id: string;
     name: string;
     team: ArenaTeam;
     kit: string;
     ready: boolean;
+    /** the level of a bot, undefined for a person */
+    bot?: ArenaBotLevel;
 }
 
 export interface ArenaSpectatorInfo {
@@ -265,6 +268,10 @@ export interface ArenaRoundPlayer {
     kit: string;
     /** augments picked so far (only in the modes with augments), seen by the host and its game only */
     augments?: string[];
+    /** a bot of this level plays this slot, no client joins it (`joinToken` is unused) */
+    bot?: ArenaBotLevel;
+    /** name in the game, used by the bots (a human sends its own when it joins) */
+    name?: string;
 }
 
 export type ToWorkerMsg =

@@ -6,9 +6,11 @@ import { GameObjectDefs } from "../../../../shared/defs/register.ts";
 import { GameConfig, TeamMode } from "../../../../shared/gameConfig.ts";
 import { util } from "../../../../shared/utils/util.ts";
 import { v2, type Vec2 } from "../../../../shared/utils/v2.ts";
+import { botProfileOf } from "../arenaBots.ts";
 import type { ArenaOvertime, ArenaRoundView, ArenaRules } from "../arenaRules.ts";
 import { ARENA_ROUND_COUNTDOWN, type ArenaRoundPlayer, type ArenaRoundResult, type ArenaTeam } from "../arenaTypes.ts";
 import { updateAugments } from "../augmentEffects.ts";
+import { BotManager } from "./bots/botManager.ts";
 
 /** Teams of 1 are every player for itself, and the map grows with the team size */
 function teamModeOf(teamSize: number) {
@@ -58,6 +60,9 @@ export class ArenaGame extends Game {
     /** players out of the overtime: dead for good, without game over message, watching the others */
     private _watchers = new Set<Player>();
 
+    /** the players without a client (see `ArenaRoundPlayer.bot`), they are in the game as soon as it is created */
+    readonly bots: BotManager;
+
     /** spectator tokens waiting for a living player to follow */
     private _pendingSpectators = new Set<string>();
     /** called when a spectator token becomes usable, so the host can hand it out */
@@ -81,6 +86,8 @@ export class ArenaGame extends Game {
         // we control when the round starts
         this.preventStart = true;
 
+        this.bots = new BotManager(this, (self, other) => this.getArenaTeam(self) !== this.getArenaTeam(other));
+
         if (this.isTeamMode) {
             for (let i = 0; i < this.teamCount; i++) {
                 this._teamGroups.push(this.playerBarn.addGroup(false));
@@ -90,20 +97,26 @@ export class ArenaGame extends Game {
         for (let i = 0; i < players.length; i++) {
             const p = players[i];
             const group = this._teamGroups[p.team];
+            const data: JoinTokenData = {
+                userId: null,
+                findGameIp: `arena-${p.id}`,
+                arenaSlot: i,
+                groupData: {
+                    autoFill: false,
+                    playerCount: 1,
+                    groupHashToJoin: group?.hash ?? "",
+                },
+            };
+            if (p.bot) {
+                // no connection to wait for: the bot is in the game now
+                this.bots.add(p.name ?? p.id, data, botProfileOf(p.bot));
+                continue;
+            }
             this.joinTokens.set(p.joinToken, {
                 type: "join",
                 // tokens stay valid for the whole round so players can reconnect
                 expiresAt: Date.now() + 60 * 60 * 1000,
-                data: {
-                    userId: null,
-                    findGameIp: `arena-${p.id}`,
-                    arenaSlot: i,
-                    groupData: {
-                        autoFill: false,
-                        playerCount: 1,
-                        groupHashToJoin: group?.hash ?? "",
-                    },
-                },
+                data,
             });
         }
     }
@@ -287,7 +300,7 @@ export class ArenaGame extends Game {
     private _updateWatchers() {
         for (const player of this._watchers) {
             const client = player.client;
-            if (client.spectating || player.disconnected) continue;
+            if (client.spectating || player.disconnected || this.bots.has(player)) continue;
             const target = client.getNewPlayerToSpectate() as Player | undefined;
             if (target) client.spectating = target;
         }
@@ -391,6 +404,7 @@ export class ArenaGame extends Game {
             this._freezePlayers();
         }
 
+        const ranBefore = this.timeRunning;
         this._updating = true;
         try {
             super.update(dt);
@@ -398,6 +412,8 @@ export class ArenaGame extends Game {
             this._updating = false;
         }
         updateAugments(this);
+        // the bots decide after the tick, with the seconds it took (they stay still until the round starts)
+        if (this.started && !this.stopped) this.bots.update(this.timeRunning - ranBefore);
         this._updateRespawns();
         this._updateWatchers();
 
