@@ -14,10 +14,13 @@ import { FactionPotato } from "./maps/factionPotatoDefs.ts";
 import { Halloween } from "./maps/halloweenDefs.ts";
 import { MainSpring } from "./maps/mainSpringDefs.ts";
 import { MainSummer } from "./maps/mainSummerDefs.ts";
+import { PatioQuadrado } from "./maps/patioQuadradoDefs.ts";
 import { Potato } from "./maps/potatoDefs.ts";
 import { PotatoSpring } from "./maps/potatoSpringDefs.ts";
+import { RuaSemSaida } from "./maps/ruaSemSaidaDefs.ts";
 import { Savannah } from "./maps/savannahDefs.ts";
 import { Snow } from "./maps/snowDefs.ts";
+import { Story } from "./maps/storyDefs.ts";
 import { testFaction, testNormal } from "./maps/testDefs.ts";
 import { Turkey } from "./maps/turkeyDefs.ts";
 import { Woods } from "./maps/woodsDefs.ts";
@@ -61,6 +64,9 @@ const _MapDefs = {
     birthday: Birthday,
     beach: Beach,
     arena: Arena,
+    rua_sem_saida: RuaSemSaida,
+    patio_quadrado: PatioQuadrado,
+    story: Story,
 
     /* STRIP_FROM_PROD_CLIENT:START */
     test_normal: testNormal,
@@ -268,5 +274,27 @@ export interface MapDef {
         }>;
         spawnReplacements: [Record<string, string>];
         importantSpawns: string[];
+        /**
+         * Objects placed by hand, for maps that are drawn and not generated. Optional: without
+         * it the generator runs as before. See `MapLayoutItem`.
+         */
+        layout?: MapLayoutItem[];
     };
+}
+
+/**
+ * One fixed object of a hand-made map (`mapGen.layout`). `GameMap` places every item before
+ * any random spawn (`fixedSpawns`, `densitySpawns`), so the random fill goes around them.
+ */
+export interface MapLayoutItem {
+    /** any map object: building, structure, obstacle, decal or loot_spawner */
+    type: string;
+    /** game units from the center of the map (x to the right, y down) */
+    pos: Vec2;
+    /** 0 to 3, a quarter turn each. Default 0 (never random, the map is the same in every match) */
+    ori?: number;
+    /** 0 is the ground (default), 1 is the underground */
+    layer?: number;
+    /** obstacles only. Default 1 (never random) */
+    scale?: number;
 }

@@ -1,18 +1,33 @@
+import type { MapDefKey } from "../../../shared/defs/mapDefs.ts";
 import type { Connection } from "../../../shared/net/connection.ts";
 import { api } from "../api.ts";
+import { ARENA_DEFAULT_BOT_LEVEL, ARENA_MAX_BOTS, type ArenaBotLevel, isArenaBotLevel } from "./arenaBots.ts";
 import { LocalConnection, RtcConnection } from "./arenaConnections.ts";
+import { ArenaCtlQueue } from "./arenaCtlQueue.ts";
+import { NET_SAMPLE_MS, NetSampler, registerNetStats, unregisterNetStats } from "./arenaNetStats.ts";
+import { getArenaRules } from "./arenaRules.ts";
 import {
+    ARENA_MAX_SPECTATORS,
     ARENA_ROUND_INTERVAL,
-    ARENA_ROUNDS_TO_WIN,
     type ArenaCtlMsg,
+    ArenaKits,
     type ArenaLobbyState,
     type ArenaMode,
+    arenaModeCapacity,
+    ArenaModeTeamCount,
     ArenaModeTeamSize,
     type ArenaPlayerInfo,
     type ArenaRoundPlayer,
+    type ArenaRoundResult,
+    type ArenaScoreboard,
+    arenaStartProblem,
+    type ArenaTeam,
     type FromWorkerMsg,
+    isArenaKit,
+    isStoryMode,
     type ToWorkerMsg,
 } from "./arenaTypes.ts";
+import { type ArenaAugmentView, AugmentDraft } from "./augments.ts";
 
 /**
  * Peer to peer arena session.
@@ -28,6 +43,10 @@ import {
 
 export interface ArenaSessionEvents {
     onLobby(state: ArenaLobbyState, youId: string): void;
+    /** the kills / time of the round changed (`session.scoreboard`) */
+    onScore(): void;
+    /** the augments or the options of this player changed (`session.augments`) */
+    onAugments(): void;
     onStartRound(createConnection: () => Connection, joinToken: string, round: number): void;
     onClosed(reason: string): void;
     onStatus(text: string): void;
@@ -43,6 +62,10 @@ function getIceServers(): RTCIceServer[] {
         // ignore invalid custom servers
     }
     return [{ urls: "stun:stun.l.google.com:19302" }];
+}
+
+function emptyScore(mode: ArenaMode) {
+    return new Array<number>(ArenaModeTeamCount[mode]).fill(0);
 }
 
 function randomToken() {
@@ -154,12 +177,18 @@ export abstract class ArenaSession {
     state: ArenaLobbyState = {
         room: "",
         mode: "1v1",
+        map: "arena",
         players: [],
+        spectators: [],
         score: [0, 0],
         round: 0,
         phase: "lobby",
     };
     closed = false;
+    /** kills and time of the round in progress, only on modes that score by kills */
+    scoreboard: ArenaScoreboard | undefined;
+    /** the augments and options of this player only, the host never sends anyone else's */
+    augments: ArenaAugmentView = { picked: [] };
 
     constructor(readonly events: ArenaSessionEvents) {}
 
@@ -167,9 +196,26 @@ export abstract class ArenaSession {
         return this.state.players.find((p) => p.id === this.youId);
     }
 
+    get isSpectator(): boolean {
+        return (this.state.spectators ?? []).some((s) => s.id === this.youId);
+    }
+
     abstract setKit(kit: string): void;
-    abstract setTeam(team: 0 | 1): void;
+    /** joins a team, spectators use it to become players */
+    abstract setTeam(team: ArenaTeam): void;
+    /** a player moves to the spectators (lobby only, not for the host) */
+    abstract spectate(): void;
     abstract setReady(ready: boolean): void;
+    /** the ready state to show: a guest's own click counts before the host has confirmed it */
+    get wantsReady(): boolean {
+        return !!this.you?.ready;
+    }
+    /** a guest is still opening the channel to the host, its clicks are held until it opens */
+    get connecting(): boolean {
+        return false;
+    }
+    /** takes one of the augments offered between the rounds */
+    abstract pickAugment(id: string): void;
     abstract close(reason?: string): void;
 }
 
@@ -181,6 +227,7 @@ interface HostPeer {
     id: string;
     pc: RTCPeerConnection;
     ctl: RTCDataChannel;
+    net: NetSampler;
 }
 
 export class ArenaHostSession extends ArenaSession {
@@ -193,12 +240,34 @@ export class ArenaHostSession extends ArenaSession {
     private rtcConns = new Map<number, RTCDataChannel>();
     private localConns = new Map<number, LocalConnection>();
     private roundTimeout = 0;
+    /** spectate token -> peer id, for the round being played */
+    private spectateTokens = new Map<string, string>();
+    /** last kit each guest picked, so a spectator taking a slot keeps it */
+    private peerKits = new Map<string, string>();
+    /** kits picked during a match, applied when the next round starts (hidden until then) */
+    private nextKits = new Map<string, string>();
+    /** augments of every player, only the host has all of them */
+    private draft = new AugmentDraft();
+    private netTimer = 0;
+    private perfSamples = 0;
+    private perfTickSum = 0;
+    private perfMaxTick = 0;
 
     constructor(events: ArenaSessionEvents, name: string, kit: string, mode: ArenaMode) {
         super(events);
         this.youId = "host";
         this.state.mode = mode;
+        this.state.map = getArenaRules(mode).maps[0];
+        this.state.score = emptyScore(mode);
         this.state.players.push({ id: "host", name, team: 0, kit, ready: true });
+        this.state.net = {};
+
+        this.netTimer = window.setInterval(() => this.sampleNet(), NET_SAMPLE_MS);
+        registerNetStats("host", () => ({
+            hostTickAvgMs: this.perfSamples ? +(this.perfTickSum / this.perfSamples).toFixed(2) : null,
+            hostTickMaxMs: +this.perfMaxTick.toFixed(2),
+            hostTps: this.state.hostPerf ? Math.round(this.state.hostPerf.tps) : null,
+        }));
 
         this.worker = new Worker(new URL("./host/hostWorker.ts", import.meta.url), {
             type: "module",
@@ -253,7 +322,8 @@ export class ArenaHostSession extends ArenaSession {
     private async addPeer(peerId: string) {
         const pc = new RTCPeerConnection({ iceServers: getIceServers() });
         const ctl = pc.createDataChannel("ctl", { ordered: true });
-        const peer: HostPeer = { id: peerId, pc, ctl };
+        const peer: HostPeer = { id: peerId, pc, ctl, net: new NetSampler(pc) };
+        registerNetStats(peerId, () => ({ ...peer.net.summary(), name: this.playerName(peerId) }));
         this.peers.set(peerId, peer);
 
         wirePeerSignaling(pc, this.signal, peerId);
@@ -285,45 +355,130 @@ export class ArenaHostSession extends ArenaSession {
         if (!peer) return;
         this.peers.delete(peerId);
         peer.pc.close();
+        unregisterNetStats(peerId);
+        delete this.state.net?.[peerId];
 
         const idx = this.state.players.findIndex((p) => p.id === peerId);
         if (idx !== -1) this.state.players.splice(idx, 1);
+        const specIdx = this.spectatorIndex(peerId);
+        if (specIdx !== -1) this.state.spectators.splice(specIdx, 1);
+        this.peerKits.delete(peerId);
+        this.nextKits.delete(peerId);
+        this.draft.remove(peerId);
         this.broadcastLobby();
+    }
+
+    private playerName(id: string) {
+        return this.state.players.find((p) => p.id === id)?.name ?? id;
+    }
+
+    /** measures every guest connection and shares the result with the whole room */
+    private async sampleNet() {
+        const net: NonNullable<ArenaLobbyState["net"]> = {};
+        await Promise.all([...this.peers.values()].map(async (peer) => {
+            try {
+                net[peer.id] = await peer.net.sample();
+            } catch (err) {
+                console.warn("Failed to read arena peer stats", err);
+            }
+        }));
+        if (this.closed) return;
+        this.state.net = net;
+        if (this.peers.size > 0 || this.state.phase === "playing") this.broadcastLobby();
     }
 
     private onCtlMsg(peer: HostPeer, msg: ArenaCtlMsg) {
         const player = this.state.players.find((p) => p.id === peer.id);
         switch (msg.t) {
             case "hello": {
-                if (player) return;
-                if (this.state.players.length >= ArenaModeTeamSize[this.state.mode] * 2) {
+                if (player || this.spectatorIndex(peer.id) !== -1) return;
+                const name = String(msg.name).slice(0, 16) || "Player";
+                this.peerKits.set(peer.id, msg.kit);
+                if (this.state.players.length < arenaModeCapacity(this.state.mode)) {
+                    this.state.players.push({
+                        id: peer.id,
+                        name,
+                        team: this.smallestTeam(),
+                        kit: msg.kit,
+                        ready: false,
+                    });
+                    break;
+                }
+                // no free slot: watch instead, or turn them away if there are enough people watching
+                if (this.state.spectators.length >= ARENA_MAX_SPECTATORS) {
                     this.sendCtl(peer, { t: "kick", reason: "The room is full" });
                     setTimeout(() => this.removePeer(peer.id), 500);
                     return;
                 }
+                this.state.spectators.push({ id: peer.id, name });
+                // the lobby goes out first so the guest knows it's a spectator before the round msg
+                this.broadcastLobby();
+                if (this.state.phase === "playing") this.requestSpectate(peer.id);
+                return;
+            }
+            case "setKit":
+                if (!isArenaKit(msg.kit)) break;
+                this.peerKits.set(peer.id, msg.kit);
+                if (player) this.setPlayerKit(player, msg.kit);
+                break;
+            case "setTeam": {
+                if (this.state.phase !== "lobby" || !this.isValidTeam(msg.team) || !this.teamHasRoom(msg.team)) {
+                    break;
+                }
+                if (player) {
+                    player.team = msg.team;
+                    player.ready = false;
+                    break;
+                }
+                // a spectator takes a free slot
+                const idx = this.spectatorIndex(peer.id);
+                if (idx === -1) break;
+                const [spec] = this.state.spectators.splice(idx, 1);
                 this.state.players.push({
-                    id: peer.id,
-                    name: String(msg.name).slice(0, 16) || "Player",
-                    team: this.smallestTeam(),
-                    kit: msg.kit,
+                    id: spec.id,
+                    name: spec.name,
+                    team: msg.team,
+                    kit: this.peerKits.get(spec.id) ?? "",
                     ready: false,
                 });
                 break;
             }
-            case "setKit":
-                if (player) player.kit = msg.kit;
+            case "spectate": {
+                if (!player || this.state.phase !== "lobby") break;
+                if (this.state.spectators.length >= ARENA_MAX_SPECTATORS) break;
+                this.state.players.splice(this.state.players.indexOf(player), 1);
+                this.state.spectators.push({ id: player.id, name: player.name });
                 break;
-            case "setTeam":
-                if (player && this.state.phase === "lobby" && this.teamHasRoom(msg.team)) {
-                    player.team = msg.team;
-                    player.ready = false;
-                }
-                break;
+            }
             case "ready":
                 if (player) player.ready = !!msg.ready;
                 break;
+            case "pickAugment":
+                // the answer goes to this peer only, nobody else is told
+                if (player) this.takeAugment(player.id, String(msg.id));
+                return;
         }
         this.broadcastLobby();
+    }
+
+    private spectatorIndex(id: string) {
+        return this.state.spectators.findIndex((s) => s.id === id);
+    }
+
+    /** asks the worker for a spectate token, the round msg goes out once it's usable */
+    private requestSpectate(peerId: string) {
+        const token = randomToken();
+        this.spectateTokens.set(token, peerId);
+        this.postWorker({ t: "spectate", round: this.state.round, token });
+    }
+
+    private onSpectatorReady(round: number, token: string) {
+        const peerId = this.spectateTokens.get(token);
+        this.spectateTokens.delete(token);
+        if (!peerId || round !== this.state.round || this.state.phase !== "playing") return;
+        const peer = this.peers.get(peerId);
+        if (!peer || this.spectatorIndex(peerId) === -1) return;
+        this.sendCtl(peer, { t: "round", round, joinToken: token, channel: `game-${round}` });
     }
 
     private onGameChannel(_peer: HostPeer, channel: RTCDataChannel) {
@@ -378,8 +533,29 @@ export class ArenaHostSession extends ArenaSession {
                 }
                 break;
             }
+            case "spectatorReady":
+                this.onSpectatorReady(msg.round, msg.token);
+                break;
+            case "perf":
+                // shared with the next lobby broadcast (every NET_SAMPLE_MS)
+                this.state.hostPerf = msg.perf;
+                this.perfSamples++;
+                this.perfTickSum += msg.perf.tickMs;
+                this.perfMaxTick = Math.max(this.perfMaxTick, msg.perf.maxTickMs);
+                break;
+            case "score":
+                if (msg.score.round !== this.state.round || this.state.phase === "lobby") break;
+                this.scoreboard = msg.score;
+                for (const peer of this.peers.values()) this.sendCtl(peer, { t: "score", score: msg.score });
+                this.events.onScore();
+                break;
             case "roundOver":
                 this.onRoundOver(msg.round, msg.winner);
+                break;
+            case "story":
+                if (msg.round !== this.state.round || this.state.phase !== "playing") return;
+                this.state.story = msg.status;
+                this.broadcastLobby();
                 break;
             case "error":
                 console.error("Arena host error:", msg.message);
@@ -400,50 +576,119 @@ export class ArenaHostSession extends ArenaSession {
         this.events.onLobby(this.state, this.youId);
     }
 
-    private teamCount(team: 0 | 1) {
+    private get teams(): ArenaTeam[] {
+        return [...Array(ArenaModeTeamCount[this.state.mode]).keys()];
+    }
+
+    private isValidTeam(team: unknown): team is ArenaTeam {
+        return Number.isInteger(team) && (team as number) >= 0 && (team as number) < this.teams.length;
+    }
+
+    private playersInTeam(team: ArenaTeam) {
         return this.state.players.filter((p) => p.team === team).length;
     }
 
-    private teamHasRoom(team: 0 | 1) {
-        return this.teamCount(team) < ArenaModeTeamSize[this.state.mode];
+    private teamHasRoom(team: ArenaTeam) {
+        return this.playersInTeam(team) < ArenaModeTeamSize[this.state.mode];
     }
 
-    private smallestTeam(): 0 | 1 {
-        return this.teamCount(0) <= this.teamCount(1) ? 0 : 1;
+    private smallestTeam(): ArenaTeam {
+        let best = 0;
+        for (const team of this.teams) {
+            if (this.playersInTeam(team) < this.playersInTeam(best)) best = team;
+        }
+        return best;
     }
 
     //
     // Host only actions
     //
 
+    /** false when the room has more players than the mode holds */
+    canSetMode(mode: ArenaMode) {
+        return this.state.players.length <= arenaModeCapacity(mode);
+    }
+
     setMode(mode: ArenaMode) {
-        if (this.state.phase !== "lobby") return;
+        if (this.state.phase !== "lobby" || !this.canSetMode(mode)) return;
         this.state.mode = mode;
-        // move players around if a team got too big
+        if (getArenaRules(mode).noBots) this.state.players = this.state.players.filter((p) => !p.bot);
+        // the map stays when the new mode accepts it, else the default of the mode
+        const maps = getArenaRules(mode).maps;
+        if (!maps.includes(this.state.map)) this.state.map = maps[0];
+        this.state.score = emptyScore(mode);
+        // move players out of teams that no longer exist or got too big
         const size = ArenaModeTeamSize[mode];
-        for (const team of [0, 1] as const) {
-            const players = this.state.players.filter((p) => p.team === team);
-            for (let i = size; i < players.length; i++) {
-                const other = team === 0 ? 1 : 0;
-                if (this.teamHasRoom(other)) players[i].team = other;
+        const counts = new Map<ArenaTeam, number>();
+        const homeless: ArenaPlayerInfo[] = [];
+        for (const player of this.state.players) {
+            const count = counts.get(player.team) ?? 0;
+            if (this.isValidTeam(player.team) && count < size) {
+                counts.set(player.team, count + 1);
+            } else {
+                homeless.push(player);
             }
+        }
+        for (const player of homeless) {
+            const team = this.teams.find((t) => (counts.get(t) ?? 0) < size) ?? 0;
+            counts.set(team, (counts.get(team) ?? 0) + 1);
+            player.team = team;
         }
         this.broadcastLobby();
     }
 
-    movePlayer(id: string, team: 0 | 1) {
+    /** Picks the map of the match, one the mode accepts (lobby only) */
+    setMap(map: MapDefKey) {
+        if (this.state.phase !== "lobby" || !getArenaRules(this.state.mode).maps.includes(map)) return;
+        this.state.map = map;
+        this.broadcastLobby();
+    }
+
+    movePlayer(id: string, team: ArenaTeam) {
         const player = this.state.players.find((p) => p.id === id);
         if (!player || this.state.phase !== "lobby" || player.team === team) return;
-        if (!this.teamHasRoom(team)) return;
+        if (!this.isValidTeam(team) || !this.teamHasRoom(team)) return;
         player.team = team;
         this.broadcastLobby();
     }
 
+    get botCount() {
+        return this.state.players.filter((p) => p.bot).length;
+    }
+
+    /** Adds a bot to a team (lobby only, while the room and the team have room and the limit allows it) */
+    addBot(team: ArenaTeam, level: ArenaBotLevel = ARENA_DEFAULT_BOT_LEVEL) {
+        if (this.state.phase !== "lobby" || !this.isValidTeam(team) || !this.teamHasRoom(team)) return;
+        if (getArenaRules(this.state.mode).noBots) return;
+        if (this.botCount >= ARENA_MAX_BOTS || !isArenaBotLevel(level)) return;
+        if (this.state.players.length >= arenaModeCapacity(this.state.mode)) return;
+
+        // the first free number, so a removed "Bot 1" is not repeated while "Bot 2" is still there
+        let n = 1;
+        while (this.state.players.some((p) => p.id === `bot-${n}`)) n++;
+        this.state.players.push({
+            id: `bot-${n}`,
+            name: `Bot ${n}`,
+            team,
+            kit: ArenaKits[Math.floor(Math.random() * ArenaKits.length)].id,
+            // bots are always ready
+            ready: true,
+            bot: level,
+        });
+        this.broadcastLobby();
+    }
+
+    removeBot(id: string) {
+        if (this.state.phase !== "lobby") return;
+        const idx = this.state.players.findIndex((p) => p.id === id && p.bot);
+        if (idx === -1) return;
+        this.state.players.splice(idx, 1);
+        this.broadcastLobby();
+    }
+
     canStart(): string | true {
-        const size = ArenaModeTeamSize[this.state.mode];
-        if (this.teamCount(0) !== size || this.teamCount(1) !== size) {
-            return `Each team needs ${size} player${size > 1 ? "s" : ""}`;
-        }
+        const problem = arenaStartProblem(this.state.mode, this.teams.map((team) => this.playersInTeam(team)));
+        if (problem) return problem;
         if (this.state.players.some((p) => !p.ready)) {
             return "Waiting for everyone to be ready";
         }
@@ -453,53 +698,72 @@ export class ArenaHostSession extends ArenaSession {
     startMatch() {
         if (this.canStart() !== true) return;
         if (this.state.phase !== "lobby" && this.state.phase !== "finished") return;
-        this.state.score = [0, 0];
+        this.state.score = emptyScore(this.state.mode);
         this.state.round = 0;
         this.state.winner = undefined;
         this.state.lastRoundWinner = undefined;
+        // a new match starts from zero augments
+        this.draft.reset();
+        this.syncAugments();
+        this.state.story = undefined;
         this.startRound();
     }
 
     backToLobby() {
         clearTimeout(this.roundTimeout);
         this.postWorker({ t: "stop" });
+        this.applyNextKits();
+        this.draft.reset();
+        this.syncAugments();
         this.state.phase = "lobby";
-        this.state.score = [0, 0];
+        this.state.score = emptyScore(this.state.mode);
         this.state.round = 0;
         this.state.winner = undefined;
+        this.scoreboard = undefined;
+        this.state.story = undefined;
         for (const p of this.state.players) {
-            if (p.id !== "host") p.ready = false;
+            if (p.id !== "host" && !p.bot) p.ready = false;
         }
         this.broadcastLobby();
     }
 
     private startRound() {
-        // a team lost all its players, the other team takes the match
-        for (const team of [0, 1] as const) {
-            if (this.teamCount(team) === 0) {
-                this.finishMatch(team === 0 ? 1 : 0);
-                return;
-            }
+        // players left and only one team is still in the room, it takes the match
+        const teamsLeft = this.teams.filter((team) => this.playersInTeam(team) > 0);
+        // training and the co-op story are fine with a single team
+        const minTeams = this.state.mode === "training" || isStoryMode(this.state.mode) ? 1 : 2;
+        if (teamsLeft.length < minTeams) {
+            this.finishMatch(teamsLeft[0] ?? this.leadingTeam());
+            return;
         }
 
         this.state.round++;
         this.state.phase = "playing";
+        this.scoreboard = undefined;
         const round = this.state.round;
 
+        this.applyNextKits();
+        // who did not choose in time gets one of its options
+        this.draft.autoPick();
         const roundPlayers: ArenaRoundPlayer[] = this.state.players.map((p) => ({
             id: p.id,
             joinToken: randomToken(),
             team: p.team,
             kit: p.kit,
+            ...(this.hasAugments ? { augments: this.draft.pickedBy(p.id) } : {}),
+            bot: p.bot,
+            name: p.name,
         }));
 
         this.postWorker({
             t: "startRound",
             mode: this.state.mode,
+            map: this.state.map,
             round,
             players: roundPlayers,
         });
 
+        this.syncAugments();
         this.broadcastLobby();
 
         for (const rp of roundPlayers) {
@@ -517,6 +781,9 @@ export class ArenaHostSession extends ArenaSession {
                 });
             }
         }
+
+        this.spectateTokens.clear();
+        for (const spec of this.state.spectators) this.requestSpectate(spec.id);
     }
 
     private createLocalConnection() {
@@ -534,25 +801,76 @@ export class ArenaHostSession extends ArenaSession {
         return conn;
     }
 
-    private onRoundOver(round: number, winner: 0 | 1 | -1) {
+    private onRoundOver(round: number, winner: ArenaRoundResult) {
         if (round !== this.state.round || this.state.phase !== "playing") return;
         if (winner !== -1) this.state.score[winner]++;
         this.state.lastRoundWinner = winner;
 
-        const matchWinner = this.state.score.findIndex((s) => s >= ARENA_ROUNDS_TO_WIN);
+        const roundsToWin = getArenaRules(this.state.mode).roundsToWin;
+        const matchWinner = this.state.score.findIndex((s) => s >= roundsToWin);
         if (matchWinner !== -1) {
-            this.finishMatch(matchWinner as 0 | 1);
+            this.finishMatch(matchWinner);
+            return;
+        }
+        // a match of a single round ends on a draw too, replaying it would be another full round
+        if (roundsToWin === 1 && winner === -1) {
+            this.finishMatch(-1);
             return;
         }
 
         this.state.phase = "intermission";
+        // each player gets its own 3 options, the others are not told
+        if (this.hasAugments) this.draft.offer(this.state.players.map((p) => p.id));
+        this.syncAugments();
         this.broadcastLobby();
+        const seconds = getArenaRules(this.state.mode).intermission ?? ARENA_ROUND_INTERVAL;
         this.roundTimeout = window.setTimeout(() => {
             if (this.state.phase === "intermission") this.startRound();
-        }, ARENA_ROUND_INTERVAL * 1000);
+        }, seconds * 1000);
     }
 
-    private finishMatch(winner: 0 | 1) {
+    private get hasAugments() {
+        return getArenaRules(this.state.mode).augments === true;
+    }
+
+    /**
+     * Sends each player its own augments and options (`AugmentDraft.view`), one message per
+     * player. Never part of the lobby state, which goes to everybody.
+     */
+    private syncAugments() {
+        if (!this.hasAugments) return;
+        for (const player of this.state.players) {
+            const view = this.draft.view(player.id);
+            if (player.id === this.youId) {
+                this.augments = view;
+                this.events.onAugments();
+                continue;
+            }
+            const peer = this.peers.get(player.id);
+            if (peer) this.sendCtl(peer, { t: "augments", view });
+        }
+    }
+
+    /** a player takes one of its options, in the intermission only */
+    private takeAugment(playerId: string, augmentId: string) {
+        if (!this.hasAugments || this.state.phase !== "intermission") return;
+        if (!this.draft.pick(playerId, augmentId)) return;
+        const view = this.draft.view(playerId);
+        if (playerId === this.youId) {
+            this.augments = view;
+            this.events.onAugments();
+            return;
+        }
+        const peer = this.peers.get(playerId);
+        if (peer) this.sendCtl(peer, { t: "augments", view });
+    }
+
+    private leadingTeam(): ArenaTeam {
+        const best = Math.max(...this.state.score);
+        return Math.max(0, this.state.score.indexOf(best));
+    }
+
+    private finishMatch(winner: ArenaRoundResult) {
         this.state.phase = "finished";
         this.state.winner = winner;
         this.broadcastLobby();
@@ -564,12 +882,37 @@ export class ArenaHostSession extends ArenaSession {
 
     setKit(kit: string) {
         const you = this.you;
-        if (!you) return;
-        you.kit = kit;
+        if (!you || !isArenaKit(kit)) return;
+        this.setPlayerKit(you, kit);
         this.broadcastLobby();
     }
 
-    setTeam(team: 0 | 1) {
+    /**
+     * In the lobby the kit changes right away. During a match it's kept for the next round:
+     * player.kit is what everyone sees, so the new pick stays hidden until the round starts.
+     */
+    private setPlayerKit(player: ArenaPlayerInfo, kit: string) {
+        if (this.state.phase === "lobby") {
+            player.kit = kit;
+            this.nextKits.delete(player.id);
+        } else {
+            this.nextKits.set(player.id, kit);
+            // a mode with respawn hands the new kit out when the player comes back
+            if (this.state.phase === "playing") {
+                this.postWorker({ t: "setKit", round: this.state.round, id: player.id, kit });
+            }
+        }
+    }
+
+    private applyNextKits() {
+        for (const player of this.state.players) {
+            const kit = this.nextKits.get(player.id);
+            if (kit) player.kit = kit;
+        }
+        this.nextKits.clear();
+    }
+
+    setTeam(team: ArenaTeam) {
         this.movePlayer("host", team);
     }
 
@@ -577,11 +920,22 @@ export class ArenaHostSession extends ArenaSession {
         // the host is always ready, it starts the match
     }
 
+    pickAugment(id: string) {
+        this.takeAugment(this.youId, id);
+    }
+
+    spectate() {
+        // the host runs the match, it always plays
+    }
+
     close(reason = "") {
         if (this.closed) return;
         this.closed = true;
         clearTimeout(this.roundTimeout);
+        clearInterval(this.netTimer);
+        unregisterNetStats("host");
         for (const peer of this.peers.values()) {
+            unregisterNetStats(peer.id);
             this.sendCtl(peer, { t: "kick", reason: "The host closed the room" });
             peer.pc.close();
         }
@@ -604,6 +958,14 @@ export class ArenaGuestSession extends ArenaSession {
     private pc: RTCPeerConnection;
     private ctl: RTCDataChannel | null = null;
     private connected = false;
+    /** control messages asked for before the channel to the host opened */
+    private ctlQueue = new ArenaCtlQueue<ArenaCtlMsg>();
+    private ctlOpened = false;
+    /** the last ready the guest asked for, until the host's lobby shows it */
+    private askedReady: boolean | undefined;
+    /** this guest's own view of its connection to the host */
+    readonly net: NetSampler;
+    private netTimer = 0;
 
     constructor(
         events: ArenaSessionEvents,
@@ -615,6 +977,11 @@ export class ArenaGuestSession extends ArenaSession {
         this.state.room = room.toUpperCase();
 
         this.pc = new RTCPeerConnection({ iceServers: getIceServers() });
+        this.net = new NetSampler(this.pc);
+        this.netTimer = window.setInterval(() => {
+            this.net.sample().catch((err) => console.warn("Failed to read arena stats", err));
+        }, NET_SAMPLE_MS);
+        registerNetStats("you", () => this.net.summary());
         this.pc.ondatachannel = (e) => {
             if (e.channel.label === "ctl") this.setupCtl(e.channel);
         };
@@ -670,8 +1037,11 @@ export class ArenaGuestSession extends ArenaSession {
     private setupCtl(channel: RTCDataChannel) {
         this.ctl = channel;
         channel.onopen = () => {
-            this.events.onStatus("");
+            this.ctlOpened = true;
             this.sendCtl({ t: "hello", name: this.name, kit: this.kit });
+            // the host adds this guest on hello, so what was asked for meanwhile goes after it
+            for (const msg of this.ctlQueue.drain()) this.sendCtl(msg);
+            this.events.onStatus("");
         };
         channel.onmessage = (e) => {
             try {
@@ -688,6 +1058,7 @@ export class ArenaGuestSession extends ArenaSession {
             case "lobby":
                 this.state = msg.state;
                 this.youId = msg.you;
+                if (this.you?.ready === this.askedReady) this.askedReady = undefined;
                 this.events.onLobby(this.state, this.youId);
                 break;
             case "round": {
@@ -699,6 +1070,17 @@ export class ArenaGuestSession extends ArenaSession {
                 );
                 break;
             }
+            case "score":
+                this.scoreboard = msg.score;
+                this.events.onScore();
+                break;
+            case "augments":
+                this.augments = {
+                    picked: Array.isArray(msg.view?.picked) ? msg.view.picked.map(String) : [],
+                    ...(Array.isArray(msg.view?.offer) ? { offer: msg.view.offer.map(String) } : {}),
+                };
+                this.events.onAugments();
+                break;
             case "kick":
                 this.close(msg.reason);
                 break;
@@ -708,7 +1090,17 @@ export class ArenaGuestSession extends ArenaSession {
     private sendCtl(msg: ArenaCtlMsg) {
         if (this.ctl?.readyState === "open") {
             this.ctl.send(JSON.stringify(msg));
+        } else if (!this.ctlOpened) {
+            this.ctlQueue.push(msg);
         }
+    }
+
+    get wantsReady() {
+        return this.askedReady ?? super.wantsReady;
+    }
+
+    get connecting() {
+        return !this.ctlOpened;
     }
 
     setKit(kit: string) {
@@ -716,17 +1108,30 @@ export class ArenaGuestSession extends ArenaSession {
         this.sendCtl({ t: "setKit", kit });
     }
 
-    setTeam(team: 0 | 1) {
+    setTeam(team: ArenaTeam) {
+        this.askedReady = undefined; // the host resets ready on a team change
         this.sendCtl({ t: "setTeam", team });
     }
 
     setReady(ready: boolean) {
+        this.askedReady = ready;
         this.sendCtl({ t: "ready", ready });
+    }
+
+    spectate() {
+        this.sendCtl({ t: "spectate" });
+    }
+
+    pickAugment(id: string) {
+        // the host answers with the new view, which is what the screen shows
+        this.sendCtl({ t: "pickAugment", id });
     }
 
     close(reason = "") {
         if (this.closed) return;
         this.closed = true;
+        clearInterval(this.netTimer);
+        unregisterNetStats("you");
         this.signal.close();
         this.pc.close();
         this.events.onClosed(reason);

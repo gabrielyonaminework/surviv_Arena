@@ -759,11 +759,11 @@ export class Player extends BaseGameObject {
     }
 
     /** "backpack00" is no backpack, "backpack03" is the max level backpack */
-    backpack: string;
+    backpack!: string; // set by giveDefaultItems()
     /** "" is no helmet, "helmet03" is the max level helmet */
-    helmet: string;
+    helmet!: string;
     /** "" is no chest, "chest03" is the max level chest */
-    chest: string;
+    chest!: string;
 
     getGearLevel(type: string): number {
         if (!type) {
@@ -836,6 +836,9 @@ export class Player extends BaseGameObject {
 
     lastStandEffect = false;
     lastStandEffectTicker = 0;
+
+    /** seconds left of the protection that makes the player take no damage, see `protect` */
+    protectionTicker = 0;
 
     // if hit by snowball, potato, or coconut: slowed down for "x" seconds
     frozenTicker = 0;
@@ -1395,12 +1398,6 @@ export class Player extends BaseGameObject {
 
         this.weapons = this.weaponManager.weapons;
 
-        let defaultItems = GameConfig.player.defaultItems;
-
-        if (!this.bot) {
-            defaultItems = this.game.playerBarn.defaultItems;
-        }
-
         // createCircle clones the position
         // so set it manually to link both
         this.collider = collider.createCircle(this.pos, this.rad);
@@ -1409,6 +1406,17 @@ export class Player extends BaseGameObject {
         this.scopeZoomRadius = GameConfig.scopeZoomRadius[this.isMobile ? "mobile" : "desktop"];
 
         this.zoom = this.scopeZoomRadius[this.scope];
+
+        this.giveDefaultItems();
+    }
+
+    /** What every player starts with, from the game config. Also used by `respawn` */
+    private giveDefaultItems(): void {
+        let defaultItems = GameConfig.player.defaultItems;
+
+        if (!this.bot) {
+            defaultItems = this.game.playerBarn.defaultItems;
+        }
 
         function assertType(type: string, category: GameObjectDef["type"], acceptNoItem: boolean) {
             if (!type && acceptNoItem) return;
@@ -2127,6 +2135,8 @@ export class Player extends BaseGameObject {
 
         const oldLastStandEffect = this.lastStandEffect;
 
+        if (this.protectionTicker > 0) this.protectionTicker -= dt;
+
         if (this.lastStandEffectTicker > 0) {
             this.lastStandEffect = true;
             this.lastStandEffectTicker -= dt;
@@ -2413,6 +2423,7 @@ export class Player extends BaseGameObject {
         if (this.debug.godMode) return;
         if (this._health < 0) this._health = 0;
         if (this.dead) return;
+        if (this.protectionTicker > 0) return;
         if (this.downed && this.downedDamageTicker > 0) return;
         // cobalt players on role picker menu
         if (this.game.map.perkMode && !this.role) return;
@@ -2667,7 +2678,9 @@ export class Player extends BaseGameObject {
 
         util.removeFrom(this.game.playerBarn.livingPlayers, this);
 
-        this.game.playerBarn.killedPlayers.push(this);
+        if (!this.game.willRespawn(this)) {
+            this.game.playerBarn.killedPlayers.push(this);
+        }
 
         this.group?.checkPlayers();
 
@@ -2685,6 +2698,7 @@ export class Player extends BaseGameObject {
         killMsg.targetId = this.__id;
         killMsg.killed = true;
 
+        let creditedKiller: Player | undefined;
         const killCreditSource = params.killCreditSource
             ? params.killCreditSource
             : params.source;
@@ -2692,6 +2706,7 @@ export class Player extends BaseGameObject {
             this.killedBy = killCreditSource;
 
             if (killCreditSource !== this && killCreditSource.teamId !== this.teamId) {
+                creditedKiller = killCreditSource;
                 killCreditSource.killedIds.push(this.matchDataId);
                 killCreditSource.kills++;
 
@@ -2909,6 +2924,9 @@ export class Player extends BaseGameObject {
         // drop loot
         //
 
+        // modes without loot (see Game.allowsLoot) drop nothing
+        const dropsLoot = this.game.allowsLoot();
+
         this.weaponManager.setCurWeapIndex(GameConfig.WeaponSlot.Melee);
         for (let i = 0; i < GameConfig.WeaponSlot.Count; i++) {
             const weap = this.weapons[i];
@@ -2916,15 +2934,17 @@ export class Player extends BaseGameObject {
             const def = GameObjectDefs.typeToDef(weap.type);
             switch (def.type) {
                 case "gun":
-                    this.weaponManager.dropGun(i);
+                    if (dropsLoot) this.weaponManager.dropGun(i);
                     weap.type = "";
                     break;
                 case "melee":
                     if (def.noDropOnDeath || weap.type === "fists") break;
-                    this.game.lootBarn.addLoot(weap.type, this.pos, this.layer, 1, {
-                        pushSpeed: util.random(7.5, 11),
-                        dir: v2.randomUnit(),
-                    });
+                    if (dropsLoot) {
+                        this.game.lootBarn.addLoot(weap.type, this.pos, this.layer, 1, {
+                            pushSpeed: util.random(7.5, 11),
+                            dir: v2.randomUnit(),
+                        });
+                    }
                     weap.type = "fists";
                     break;
                 case "throwable":
@@ -2940,7 +2960,7 @@ export class Player extends BaseGameObject {
             }
 
             const amount = this.invManager.get(item);
-            if (amount > 0) {
+            if (amount > 0 && dropsLoot) {
                 this.game.lootBarn.addLoot(item, this.pos, this.layer, amount, {
                     pushSpeed: util.random(7.5, 11),
                     dir: v2.randomUnit(),
@@ -2952,7 +2972,7 @@ export class Player extends BaseGameObject {
             const type = this[item];
             if (!type) continue;
             const def = GameObjectDefs.typeToDef(type) as HelmetDef | ChestDef | BackpackDef;
-            if (!!(def as ChestDef).noDrop || def.level < 1) continue;
+            if (!!(def as ChestDef).noDrop || def.level < 1 || !dropsLoot) continue;
             this.game.lootBarn.addLoot(type, this.pos, this.layer, 1, {
                 pushSpeed: util.random(7.5, 11),
                 dir: v2.randomUnit(),
@@ -2961,7 +2981,7 @@ export class Player extends BaseGameObject {
 
         if (this.outfit) {
             const def = GameObjectDefs.typeToDef(this.outfit, "outfit");
-            if (!def.noDropOnDeath && !def.noDrop && this.outfit !== this.loadout.outfit) {
+            if (dropsLoot && !def.noDropOnDeath && !def.noDrop && this.outfit !== this.loadout.outfit) {
                 this.game.lootBarn.addLoot(this.outfit, this.pos, this.layer, 1, {
                     pushSpeed: util.random(7.5, 11),
                     dir: v2.randomUnit(),
@@ -3015,6 +3035,8 @@ export class Player extends BaseGameObject {
             }
         }
 
+        this.game.onPlayerKilled(this, creditedKiller, params);
+
         // Check for game over
         this.game.checkGameOver();
 
@@ -3022,6 +3044,142 @@ export class Player extends BaseGameObject {
         this.game.updateData();
 
         this.questManager.flushProgress();
+    }
+
+    /**
+     * Makes the player take no damage for `seconds`. It is shown with the blue particles of
+     * the last stand effect, which the client already draws (no new network field).
+     * Only the P2P arena modes call this (spawn protection).
+     */
+    protect(seconds: number): void {
+        this.protectionTicker = seconds;
+        this.lastStandEffectTicker = seconds;
+        this.setDirty();
+    }
+
+    /**
+     * Brings a dead player back to the game in the same object, as if it had just joined:
+     * full health, the default items (the game then hands out its loadout), no effects,
+     * standing at `pos`. Its kills, damage and name stay, and so do its group and team.
+     * Whatever it had when it died stays on the ground (`kill` dropped it).
+     * Only the P2P arena modes with respawn call this, see `Game.willRespawn`.
+     */
+    respawn(pos: Vec2): void {
+        if (!this.dead) return;
+        const barn = this.game.playerBarn;
+
+        this.dead = false;
+        this.downed = false;
+        this.downedBy = undefined;
+        this.killedBy = undefined;
+        this.lastDamagedBy = undefined;
+        this.killedIndex = Infinity;
+        this.sentDeathEmote = false;
+        this.sendDeathEmoteTicker = 0;
+
+        this.playerBeingRevived = undefined;
+        this.revivedBy = undefined;
+        this.cancelAction();
+        this.cancelAnim();
+        this.reloadAgain = false;
+
+        // input held while dead must not carry over
+        this.moveLeft = false;
+        this.moveRight = false;
+        this.moveUp = false;
+        this.moveDown = false;
+        this.touchMoveActive = false;
+        this.shootStart = false;
+        this.shootHold = false;
+
+        // effects and timers
+        this.downedDamageTicker = 0;
+        this.bleedTicker = 0;
+        this.wearingPan = false;
+        this.visionObscured = false;
+        this.visionRecoveryTicker = 0;
+        this.healEffect = false;
+        this.healEffectTicker = 0;
+        this.lastStandEffect = false;
+        this.lastStandEffectTicker = 0;
+        this.protectionTicker = 0;
+        this.frozen = false;
+        this.frozenTicker = 0;
+        this.frozenOri = 0;
+        this.frozenType = "";
+        this._hasteTicker = 0;
+        this.hasteType = GameConfig.HasteType.None;
+        this.actionItem = "";
+        this.fatModifier = 0;
+        this.fatTicker = 0;
+        this.viewDistModifier = 0;
+        this.viewDistTicker = 0;
+        this.combatStimsActive = false;
+        this._combatStimsTicker = 0;
+        this.lastBreathActive = false;
+        this._lastBreathTicker = 0;
+        this.bugleTickerActive = false;
+        this._bugleTicker = 0;
+        this.timeInsideGas = 0;
+        this.recoilTicker = 0;
+        this.shotSlowdownTimer = 0;
+        this.freeSwitchTimer = 0;
+        this.mobileDropTicker = 0;
+        this.pickupTicker = 0;
+        this.removeRole();
+        this.mapIndicator = undefined;
+
+        // weapons: kill() emptied the gun and throwable slots and left fists
+        for (const weap of this.weapons) {
+            weap.cooldown = 0;
+            weap.recoilTime = Infinity;
+        }
+        const weaponManager = this.weaponManager;
+        weaponManager.bursts.length = 0;
+        weaponManager.meleeAttacks.length = 0;
+        weaponManager.scheduledReload = false;
+        weaponManager.offHand = false;
+        weaponManager.meleeAnimCooldown = 0;
+        weaponManager.cookTicker = 0;
+        weaponManager.throwableCooldown = 0;
+        weaponManager.setCurWeapIndex(GameConfig.WeaponSlot.Melee, true);
+
+        this.giveDefaultItems();
+        this.setOutfit(this.loadout.outfit);
+        this.recalculateMinBoost();
+
+        this.health = GameConfig.player.health;
+        this.boost = 0;
+        this.lastBoost = 0;
+
+        // position
+        v2.set(this.pos, pos);
+        this.posOld = v2.copy(pos);
+        v2.set(this.vel, v2.create(0, 0));
+        v2.set(this.moveVel, v2.create(0, 0));
+        this.layer = 0;
+        this.aimLayer = 0;
+        this.indoors = false;
+        this.insideZoomRegion = false;
+        this.game.grid.updateObject(this);
+
+        // back among the living
+        if (!barn.livingPlayers.includes(this)) {
+            barn.livingPlayers.push(this);
+            barn.livingPlayers.sort((a, b) => a.teamId - b.teamId);
+        }
+        this.group?.checkPlayers();
+        this.team?.checkPlayers();
+        barn.aliveCountDirty = true;
+
+        this.healthDirty = true;
+        this.boostDirty = true;
+        this.inventoryDirty = true;
+        this.weapsDirty = true;
+        this.zoomDirty = true;
+        this.setGroupStatuses();
+        this.setDirty();
+        this.game.updateData();
     }
 
     getIntersectingBuildings(): Set<string> {
@@ -3707,7 +3865,7 @@ export class Player extends BaseGameObject {
 
     pickupTicker = 0;
     pickupLoot(obj: Loot) {
-        if (obj.destroyed) return;
+        if (obj.destroyed || !this.game.allowsLoot()) return;
 
         const def = GameObjectDefs.typeToDef(obj.type);
         if (
@@ -4195,7 +4353,7 @@ export class Player extends BaseGameObject {
     }
 
     dropItem(dropMsg: net.DropItemMsg): void {
-        if (this.dead) return;
+        if (this.dead || !this.game.allowsLoot()) return;
         if (this.game.map.perkMode && !this.role) return;
 
         const itemDef = GameObjectDefs.typeToDefSafe(dropMsg.item) as LootDef | undefined;

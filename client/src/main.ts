@@ -13,9 +13,9 @@ import { math } from "../../shared/utils/math.ts";
 import { Account } from "./account.ts";
 import { Ambiance } from "./ambiance.ts";
 import { api } from "./api.ts";
-import { ArenaUi } from "./arena/arenaUi.ts";
+import { ARENA_INVITE_PARAM, ArenaUi } from "./arena/arenaUi.ts";
 import { AudioManager } from "./audioManager.ts";
-import { type ConfigKey, ConfigManager, type ConfigType } from "./config.ts";
+import { type ConfigKey, ConfigManager, type ConfigType, type NameTagMode } from "./config.ts";
 import { device } from "./device.ts";
 import { errorLogManager } from "./errorLogs.ts";
 import { Game } from "./game.ts";
@@ -229,6 +229,11 @@ export class Application {
                 const r = $(t.target);
                 this.config.set(r.prop("id"), r.is(":checked"));
             });
+            $<HTMLSelectElement>("#nameTagMode")
+                .val(this.config.get("nameTagMode")!)
+                .on("change", (t) => {
+                    this.config.set("nameTagMode", t.target.value as NameTagMode);
+                });
             $(".btn-fullscreen-toggle").on("click", () => {
                 helpers.toggleFullScreen();
             });
@@ -436,6 +441,7 @@ export class Application {
                 this.setConfigFromDOM();
                 return this.config.get("playerName") ?? "";
             },
+            getInviteOrigin: () => this.siteInfo.info.arenaPublicUrl || window.location.origin,
             isInGame: () => !!this.game?.initialized,
             leaveGame,
             startRound: (createConnection, joinToken) => {
@@ -453,6 +459,26 @@ export class Application {
             if (this.teamMenu.active) return;
             this.arena?.open();
         });
+
+        // invite link: http://host:port/?arena=ROOM joins the room right away
+        const params = new URLSearchParams(window.location.search);
+        const room = params.get(ARENA_INVITE_PARAM);
+        if (room) {
+            params.delete(ARENA_INVITE_PARAM);
+            const search = params.toString();
+            window.history.replaceState(
+                null,
+                "",
+                `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`,
+            );
+            this.arena.joinRoom(room);
+        }
+
+        // development only: ?arenaMap=<id>&bots=N walks a map alone (or with bots), see ArenaUi.openTraining
+        const trainingMap = params.get("arenaMap");
+        if (import.meta.env.DEV && trainingMap) {
+            this.arena.openTraining(trainingMap, Number(params.get("bots")) || 0);
+        }
     }
 
     onResize() {

@@ -43,8 +43,9 @@ export const Arena = util.mergeDeep(
                 baseHeight: 112,
                 scale: { small: 1, large: 1.25 },
                 extension: 48,
-                shoreInset: 18,
-                grassInset: 6,
+                // a thinner beach breaks the grass outline: the whole island renders as sand on some seeds
+                shoreInset: 12,
+                grassInset: 12,
                 rivers: {
                     lakes: [],
                     weights: [{ weight: 1, widths: [] }],

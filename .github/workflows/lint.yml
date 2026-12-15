@@ -2,36 +2,30 @@ name: Lint
 
 on:
   push:
-    branches:
-      - master
-    paths: &paths
-      - "**.js"
-      - "**.ts"
-      - "**.json"
-      - "**.css"
-      - "**.yaml"
-      - ".github/workflows/lint.yml"
-
+    branches: [master, dev]
   pull_request:
-    paths: *paths
+    branches: [master, dev]
 
 jobs:
   lint:
     name: Lint
     runs-on: ubuntu-latest
-    concurrency: ci-lint-${{ github.ref }}
+    concurrency:
+      group: ci-lint-${{ github.ref }}
+      cancel-in-progress: true
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
           node-version: "22"
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+          cache: pnpm
 
       - name: Install Packages
         run: pnpm install

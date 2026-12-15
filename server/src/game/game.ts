@@ -14,7 +14,7 @@ import { BulletBarn } from "./objects/bullet.ts";
 import { DeadBodyBarn } from "./objects/deadBody.ts";
 import { DecalBarn } from "./objects/decal.ts";
 import { ExplosionBarn } from "./objects/explosion.ts";
-import { type GameObject, ObjectRegister } from "./objects/gameObject.ts";
+import { type DamageParams, type GameObject, ObjectRegister } from "./objects/gameObject.ts";
 import { Gas } from "./objects/gas.ts";
 import { LootBarn } from "./objects/loot.ts";
 import { MapIndicatorBarn } from "./objects/mapIndicator.ts";
@@ -429,6 +429,31 @@ export class Game {
      * Used by the P2P arena game to give kits and move players to their team spawn
      */
     onPlayerJoined(_player: Player, _joinData: JoinTokenData) {}
+    /**
+     * Asked when a player dies: true if the game brings it back with `Player.respawn`.
+     * Such a player gets no game over message, so the client keeps playing.
+     * Used by the P2P arena modes with respawn
+     */
+    willRespawn(_player: Player): boolean {
+        return false;
+    }
+    /**
+     * Called when a player dies, before the end of the game is checked. `killer` is the player
+     * that gets the kill, undefined for suicides, deaths by the gas and kills against the own team.
+     * Used by the P2P arena modes that react to kills (the levels of the Gungame)
+     */
+    onPlayerKilled(_player: Player, _killer: Player | undefined, _params: DamageParams) {}
+    /**
+     * False when the players cannot get anything from the ground: the dead drop nothing and
+     * nobody picks up or drops items. Used by the P2P arena modes that hand out all the gear
+     */
+    allowsLoot(): boolean {
+        return true;
+    }
+    /** False for a player nobody can follow as a spectator, like the zombies of the story mode */
+    canSpectate(_player: Player): boolean {
+        return true;
+    }
     sendQuestProgress(_userId: string, _progress: Array<{ id: string; delta: number }>) {}
 
     /**

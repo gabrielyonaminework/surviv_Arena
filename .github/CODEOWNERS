@@ -1,12 +1,5 @@
 # This file manages code responsibility in this project.
-# For reference, each line consists of a glob match pattern followed by a user selector.
+# Each line is a glob match pattern followed by the users that are requested for review
+# when a pull request changes a matching file.
 
-# Users that match the given selection pattern will be automatically requested for a review
-# when a pull request is made which modifies any of the specified files.
-
-# Global owners.
-* @leia-uwu
-
-# GitHub
-/COMMIT_FORMAT.md @DamienVesper
-/README.md @leia-uwu @DamienVesper
+* @gabrielyonaminework @joaoevalente97

@@ -2,8 +2,7 @@ name: Discord Bot
 
 on:
   push:
-    branches:
-      - master
+    branches: [master, dev]
     paths: &paths
       - "bot/**"
       - "server/**"
@@ -13,24 +12,28 @@ on:
       - ".github/workflows/bot.yml"
 
   pull_request:
+    branches: [master, dev]
     paths: *paths
 
 jobs:
   bot:
     name: Discord Bot
     runs-on: ubuntu-latest
-    concurrency: ci-bot-${{ github.ref }}
+    concurrency:
+      group: ci-bot-${{ github.ref }}
+      cancel-in-progress: true
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
 
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
           node-version: "22"
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+          cache: pnpm
 
       - name: Install Packages
         run: pnpm install --filter bot --filter shared --filter server

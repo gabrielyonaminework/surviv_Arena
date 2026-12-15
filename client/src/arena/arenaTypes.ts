@@ -3,13 +3,125 @@
  * Kept free of DOM / node imports so the worker can import it too.
  */
 
-export type ArenaMode = "1v1" | "2v2" | "3v3";
+import type { MapDefKey } from "../../../shared/defs/mapDefs.ts";
+import type { ArenaBotLevel } from "./arenaBots.ts";
+import type { ArenaAugmentView } from "./augments.ts";
 
+export type ArenaMode =
+    | "1v1"
+    | "2v2"
+    | "3v3"
+    | "1v1v1"
+    | "dm"
+    | "tdm"
+    | "gungame"
+    | "aug1v1"
+    | "aug2v2"
+    /** co-op mission against zombies, see `StoryGame` */
+    | "story"
+    /** only for development, see `ArenaModeRules.training`: not in the lobby */
+    | "training";
+
+/** The modes the lobby offers */
+export const ArenaModes: ArenaMode[] = [
+    "1v1",
+    "2v2",
+    "3v3",
+    "1v1v1",
+    "dm",
+    "tdm",
+    "gungame",
+    "aug1v1",
+    "aug2v2",
+    "story",
+];
+
+/** co-op mission against zombies instead of a pvp match */
+export function isStoryMode(mode: ArenaMode) {
+    return mode === "story";
+}
+
+/** Name of the mode on the lobby buttons */
+export const ArenaModeLabel: Record<ArenaMode, string> = {
+    "1v1": "1v1",
+    "2v2": "2v2",
+    "3v3": "3v3",
+    "1v1v1": "1v1v1",
+    "dm": "Deathmatch",
+    "tdm": "Team Deathmatch",
+    "gungame": "Gungame",
+    "aug1v1": "Augments 1v1",
+    "aug2v2": "Augments 2v2",
+    "story": "Story (co-op)",
+    "training": "Training",
+};
+
+/** Players per team (at most, see `arenaStartProblem`) */
 export const ArenaModeTeamSize: Record<ArenaMode, number> = {
     "1v1": 1,
     "2v2": 2,
     "3v3": 3,
+    "1v1v1": 1,
+    "dm": 1,
+    "tdm": 3,
+    "gungame": 1,
+    "aug1v1": 1,
+    "aug2v2": 2,
+    "story": 4,
+    "training": 1,
 };
+
+/** Number of teams (sides) in the match */
+export const ArenaModeTeamCount: Record<ArenaMode, number> = {
+    "1v1": 2,
+    "2v2": 2,
+    "3v3": 2,
+    "1v1v1": 3,
+    "dm": 4,
+    "tdm": 2,
+    "gungame": 4,
+    "aug1v1": 2,
+    "aug2v2": 2,
+    "story": 1,
+    "training": 4,
+};
+
+/** Max players a room of this mode holds */
+export function arenaModeCapacity(mode: ArenaMode) {
+    return ArenaModeTeamSize[mode] * ArenaModeTeamCount[mode];
+}
+
+/**
+ * Why the room cannot start yet, from the number of players in each team, or undefined when
+ * the teams are right. The classic modes need every team full. Deathmatch starts with 2 to 4
+ * players, Team Deathmatch with 2 or 3 players on each team (the same on both).
+ */
+export function arenaStartProblem(mode: ArenaMode, counts: number[]): string | undefined {
+    const size = ArenaModeTeamSize[mode];
+    // training: one player is enough to walk the map
+    if (mode === "training") return counts.some((c) => c > 0) ? undefined : "Training needs 1 player";
+    // co-op: any squad from 1 to 4 players
+    if (isStoryMode(mode)) return counts[0] > 0 ? undefined : "The mission needs 1 to 4 players";
+    if (mode === "dm" || mode === "gungame") {
+        const players = counts.reduce((a, b) => a + b, 0);
+        return players >= 2 ? undefined : `${ArenaModeLabel[mode]} needs 2 to 4 players`;
+    }
+    if (mode === "tdm") {
+        const ok = counts.every((c) => c === counts[0]) && counts[0] >= 2;
+        return ok ? undefined : "Each team needs the same number of players, 2 or 3";
+    }
+    if (counts.some((c) => c !== size)) {
+        if (mode === "1v1v1") return "Free for all needs 3 players";
+        return `Each team needs ${size} player${size > 1 ? "s" : ""}`;
+    }
+    return undefined;
+}
+
+/** Team index, 0 = blue, 1 = red, 2 = green, 3 = yellow */
+export type ArenaTeam = number;
+
+/** Winner of a round: a team index or -1 for a draw */
+export type ArenaRoundResult = ArenaTeam | -1;
 
 /** Rounds a team needs to win to take the match */
 export const ARENA_ROUNDS_TO_WIN = 3;
@@ -17,6 +129,11 @@ export const ARENA_ROUNDS_TO_WIN = 3;
 export const ARENA_ROUND_INTERVAL = 6;
 /** Seconds players are frozen at their spawn before the round starts */
 export const ARENA_ROUND_COUNTDOWN = 3;
+/**
+ * People who can watch a room on top of the players. Each one costs the host about the
+ * same upload as a player, keep in sync with MAX_SPECTATORS_PER_ROOM in server/src/arenaSignal.ts
+ */
+export const ARENA_MAX_SPECTATORS = 4;
 
 export interface ArenaKit {
     id: string;
@@ -73,32 +190,100 @@ export const ArenaKits: ArenaKit[] = [
     },
 ];
 
+export function isArenaKit(id: unknown): id is string {
+    return typeof id === "string" && ArenaKits.some((k) => k.id === id);
+}
+
 export function getArenaKit(id: string): ArenaKit {
     return ArenaKits.find((k) => k.id === id) ?? ArenaKits[0];
 }
 
 /** A player slot inside an arena match */
 export interface ArenaPlayerInfo {
-    /** peer id, "host" for the host */
+    /** peer id, "host" for the host, "bot-N" for a bot */
     id: string;
     name: string;
-    /** 0 = team A (blue), 1 = team B (red) */
-    team: 0 | 1;
+    team: ArenaTeam;
     kit: string;
     ready: boolean;
+    /** the level of a bot, undefined for a person */
+    bot?: ArenaBotLevel;
+}
+
+export interface ArenaSpectatorInfo {
+    /** peer id */
+    id: string;
+    name: string;
+}
+
+/** Network path of a peer connection, from the selected ICE candidate pair */
+export type ArenaNetPath = "lan" | "direct" | "relay" | "unknown";
+
+/** Connection quality of a peer, measured by the host with RTCPeerConnection.getStats() */
+export interface ArenaNetInfo {
+    /** round trip time in ms, null while unknown */
+    rtt: number | null;
+    path: ArenaNetPath;
+    /** kB/s received and sent, from the point of view of whoever measured it */
+    rxKBps: number;
+    txKBps: number;
+}
+
+/** Performance of the host web worker game loop */
+export interface ArenaHostPerf {
+    /** average ms spent on game.update + netSync per tick */
+    tickMs: number;
+    /** slowest tick in the last sample window */
+    maxTickMs: number;
+    /** game updates per second actually achieved */
+    tps: number;
+}
+
+/** Kills of each team and the time played, sent while a round with a kill score is on */
+export interface ArenaScoreboard {
+    round: number;
+    kills: number[];
+    /** levels reached by each team, only on the modes with levels (Gungame, see `ArenaLevels`) */
+    levels?: number[];
+    /** seconds since the round started, after the countdown */
+    elapsed: number;
+    /** the overtime started: the time left is not shown, the last one alive wins */
+    overtime?: boolean;
+}
+
+/** Progress of the story mission, sent by the host to every player */
+export interface StoryStatus {
+    step: "reach" | "collect" | "extract" | "done";
+    /** main objective text */
+    objective: string;
+    /** secondary line (progress, warnings) */
+    detail: string;
+    supplies: number;
+    suppliesNeeded: number;
+    zombiesKilled: number;
 }
 
 export interface ArenaLobbyState {
     room: string;
+    /** map of the match, one of `ArenaRules.maps` of the mode. The host picks it, everybody sees it */
+    map: MapDefKey;
+    /** connection quality of each guest, keyed by peer id (filled by the host) */
+    net?: Record<string, ArenaNetInfo>;
+    hostPerf?: ArenaHostPerf;
     mode: ArenaMode;
     players: ArenaPlayerInfo[];
-    score: [number, number];
+    /** people watching, they join every round as spectators */
+    spectators: ArenaSpectatorInfo[];
+    /** rounds won, one entry per team */
+    score: number[];
     round: number;
     phase: "lobby" | "playing" | "intermission" | "finished";
-    /** winner of the match when phase is finished */
-    winner?: 0 | 1;
+    /** winner of the match when phase is finished, -1 for a draw */
+    winner?: ArenaRoundResult;
     /** winner of the last round */
-    lastRoundWinner?: 0 | 1 | -1;
+    lastRoundWinner?: ArenaRoundResult;
+    /** story mode mission progress */
+    story?: StoryStatus;
 }
 
 //
@@ -108,8 +293,16 @@ export type ArenaCtlMsg =
     | { t: "hello"; name: string; kit: string }
     | { t: "lobby"; state: ArenaLobbyState; you: string }
     | { t: "setKit"; kit: string }
-    | { t: "setTeam"; team: 0 | 1 }
+    | { t: "setTeam"; team: ArenaTeam }
     | { t: "ready"; ready: boolean }
+    /** guest -> host: takes one of the augments it is offered (only the host sees it) */
+    | { t: "pickAugment"; id: string }
+    /** host -> one guest: its own augments and options, never sent to anyone else (`AugmentDraft.view`) */
+    | { t: "augments"; view: ArenaAugmentView }
+    | { t: "score"; score: ArenaScoreboard }
+    /** a player moves to the spectators (in the lobby) */
+    | { t: "spectate" }
+    /** joinToken is a spectate token for spectators, same join flow as players */
     | { t: "round"; round: number; joinToken: string; channel: string }
     | { t: "kick"; reason: string };
 
@@ -119,19 +312,33 @@ export type ArenaCtlMsg =
 export interface ArenaRoundPlayer {
     id: string;
     joinToken: string;
-    team: 0 | 1;
+    team: ArenaTeam;
     kit: string;
+    /** augments picked so far (only in the modes with augments), seen by the host and its game only */
+    augments?: string[];
+    /** a bot of this level plays this slot, no client joins it (`joinToken` is unused) */
+    bot?: ArenaBotLevel;
+    /** name in the game, used by the bots (a human sends its own when it joins) */
+    name?: string;
 }
 
 export type ToWorkerMsg =
-    | { t: "startRound"; mode: ArenaMode; round: number; players: ArenaRoundPlayer[] }
+    | { t: "startRound"; mode: ArenaMode; map: MapDefKey; round: number; players: ArenaRoundPlayer[] }
     | { t: "open"; connId: number }
     | { t: "msg"; connId: number; data: ArrayBuffer }
     | { t: "close"; connId: number }
+    /** let a spectator watch the current round, answered with spectatorReady */
+    | { t: "spectate"; round: number; token: string }
+    /** kit picked during the round, used the next time the player respawns */
+    | { t: "setKit"; round: number; id: string; kit: string }
     | { t: "stop" };
 
 export type FromWorkerMsg =
     | { t: "send"; connId: number; data: ArrayBuffer }
     | { t: "closeConn"; connId: number; reason?: string }
-    | { t: "roundOver"; round: number; winner: 0 | 1 | -1 }
+    | { t: "roundOver"; round: number; winner: ArenaRoundResult }
+    | { t: "score"; score: ArenaScoreboard }
+    | { t: "perf"; perf: ArenaHostPerf }
+    | { t: "spectatorReady"; round: number; token: string }
+    | { t: "story"; round: number; status: StoryStatus }
     | { t: "error"; message: string };

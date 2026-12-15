@@ -434,6 +434,18 @@ export const RoleDefs: Record<string, RoleDef> = {
             dead: "leader_dead_01",
         },
     },
+    // story mode objective marker on the minimap, never assigned to players
+    story_objective: {
+        type: "role",
+        announce: false,
+        sound: {},
+        mapIndicator: {
+            sprite: "ping-map-coming.img",
+            tint: 0xffc000,
+            pulse: true,
+            pulseTint: 0xffc000,
+        },
+    },
     the_hunted: {
         type: "role",
         announce: true,

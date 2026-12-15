@@ -400,6 +400,52 @@ export interface ConfigType {
          */
         inventory?: Record<string, number>;
     };
+
+    /**
+     * Public address players use to reach this site, eg "http://203.0.113.7:3000".
+     * Used for the arena invite links, so a host playing on localhost still copies a link
+     * that works for friends on the internet. Falls back to the page origin when unset.
+     */
+    arenaPublicUrl?: string;
+
+    /**
+     * Home hosting: find the public IP by itself, so `arenaPublicUrl` does not have to be
+     * edited when the router gets a new IP. Ignored when `arenaPublicUrl` is set.
+     * The link becomes `<protocol>://<public ip>:<port>`.
+     */
+    arenaAutoPublicUrl: {
+        enabled: boolean;
+        /** port friends connect to (the one open on the router) */
+        port: number;
+        protocol: "http" | "https";
+        /** how often the IP is looked up again */
+        intervalSeconds: number;
+        /** limit for each lookup, a slow service never holds the API */
+        timeoutMs: number;
+        /** plain text services that answer with the caller's IP, tried in order */
+        services: string[];
+    };
+
+    /**
+     * Home hosting: open one port on the router by UPnP and renew it before the lease ends.
+     * Off by default. It only maps `externalPort` (TCP) to this machine and removes it on shutdown.
+     * When on, the router is also asked for its external IP by `arenaAutoPublicUrl`.
+     */
+    arenaUpnp: {
+        enabled: boolean;
+        /** port opened on the router */
+        externalPort: number;
+        /** port on this machine (the web server, 3000 by default) */
+        internalPort: number;
+        /** LAN address of this machine, found automatically when empty */
+        internalHost?: string;
+        /** lease asked to the router, renewed at half of it. Min 120 */
+        leaseSeconds: number;
+        /** how long to wait for the router on each step */
+        timeoutMs: number;
+        /** device description url of the router, only for networks where discovery fails */
+        gatewayUrl?: string;
+    };
 }
 
 export type PartialConfig = DeepPartial<ConfigType>;

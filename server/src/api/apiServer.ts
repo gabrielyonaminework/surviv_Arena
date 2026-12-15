@@ -7,6 +7,8 @@ import { TeamMenu } from "../teamMenu.ts";
 import { GIT_VERSION } from "../utils/gitRevision.ts";
 import { defaultLogger, ServerLogger } from "../utils/logger.ts";
 import type { FindGamePrivateBody, FindGamePrivateRes } from "../utils/types.ts";
+import { PublicUrl } from "./publicUrl.ts";
+import { UpnpClient, UpnpPortMapper } from "./upnp.ts";
 
 class Region {
     data: (typeof Config)["regions"][string];
@@ -67,10 +69,44 @@ export class ApiServer {
 
     captchaEnabled = Config.captchaEnabled;
 
+    /** home hosting: invite link address and router port, both off unless configured */
+    publicUrl: PublicUrl;
+    upnpMapper?: UpnpPortMapper;
+
     constructor() {
         for (const region in Config.regions) {
             this.regions[region] = new Region(region);
         }
+
+        const { arenaUpnp: upnp, arenaAutoPublicUrl: auto } = Config;
+        const upnpClient = upnp.enabled
+            ? new UpnpClient({ timeoutMs: upnp.timeoutMs, gatewayUrl: upnp.gatewayUrl })
+            : undefined;
+        if (upnpClient) {
+            this.upnpMapper = new UpnpPortMapper(upnpClient, {
+                externalPort: upnp.externalPort,
+                internalPort: upnp.internalPort,
+                internalHost: upnp.internalHost,
+                leaseSeconds: Math.max(120, upnp.leaseSeconds),
+                description: "surviv_Arena",
+            }, this.logger);
+        }
+        this.publicUrl = new PublicUrl({
+            fixedUrl: Config.arenaPublicUrl,
+            auto: { ...auto, intervalSeconds: Math.max(30, auto.intervalSeconds) },
+            getRouterIp: upnpClient && (() => upnpClient.getExternalIp()),
+        }, this.logger);
+    }
+
+    /** starts the background jobs of the home hosting (none when they are off) */
+    startHosting() {
+        this.upnpMapper?.start();
+        this.publicUrl.start();
+    }
+
+    async stopHosting() {
+        this.publicUrl.stop();
+        await this.upnpMapper?.stop();
     }
 
     init(app: Hono, upgradeWebSocket: UpgradeWebSocket) {
@@ -88,6 +124,7 @@ export class ApiServer {
             gitRevision: GIT_VERSION,
             captchaEnabled: this.captchaEnabled,
             clientTheme: this.clientTheme,
+            arenaPublicUrl: this.publicUrl.url,
         };
 
         for (const region in this.regions) {
