@@ -3,9 +3,9 @@
  * Kept free of DOM / node imports so the worker can import it too.
  */
 
-export type ArenaMode = "1v1" | "2v2" | "3v3" | "1v1v1" | "dm" | "tdm";
+export type ArenaMode = "1v1" | "2v2" | "3v3" | "1v1v1" | "dm" | "tdm" | "gungame";
 
-export const ArenaModes: ArenaMode[] = ["1v1", "2v2", "3v3", "1v1v1", "dm", "tdm"];
+export const ArenaModes: ArenaMode[] = ["1v1", "2v2", "3v3", "1v1v1", "dm", "tdm", "gungame"];
 
 /** Name of the mode on the lobby buttons */
 export const ArenaModeLabel: Record<ArenaMode, string> = {
@@ -15,6 +15,7 @@ export const ArenaModeLabel: Record<ArenaMode, string> = {
     "1v1v1": "1v1v1",
     "dm": "Deathmatch",
     "tdm": "Team Deathmatch",
+    "gungame": "Gungame",
 };
 
 /** Players per team (at most, see `arenaStartProblem`) */
@@ -25,6 +26,7 @@ export const ArenaModeTeamSize: Record<ArenaMode, number> = {
     "1v1v1": 1,
     "dm": 1,
     "tdm": 3,
+    "gungame": 1,
 };
 
 /** Number of teams (sides) in the match */
@@ -35,6 +37,7 @@ export const ArenaModeTeamCount: Record<ArenaMode, number> = {
     "1v1v1": 3,
     "dm": 4,
     "tdm": 2,
+    "gungame": 4,
 };
 
 /** Max players a room of this mode holds */
@@ -49,9 +52,9 @@ export function arenaModeCapacity(mode: ArenaMode) {
  */
 export function arenaStartProblem(mode: ArenaMode, counts: number[]): string | undefined {
     const size = ArenaModeTeamSize[mode];
-    if (mode === "dm") {
+    if (mode === "dm" || mode === "gungame") {
         const players = counts.reduce((a, b) => a + b, 0);
-        return players >= 2 ? undefined : "Deathmatch needs 2 to 4 players";
+        return players >= 2 ? undefined : `${ArenaModeLabel[mode]} needs 2 to 4 players`;
     }
     if (mode === "tdm") {
         const ok = counts.every((c) => c === counts[0]) && counts[0] >= 2;
@@ -188,6 +191,8 @@ export interface ArenaHostPerf {
 export interface ArenaScoreboard {
     round: number;
     kills: number[];
+    /** levels reached by each team, only on the modes with levels (Gungame, see `ArenaLevels`) */
+    levels?: number[];
     /** seconds since the round started, after the countdown */
     elapsed: number;
     /** the overtime started: the time left is not shown, the last one alive wins */

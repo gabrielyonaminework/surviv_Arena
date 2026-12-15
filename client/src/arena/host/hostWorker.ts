@@ -59,11 +59,11 @@ const sockets = new Map<number, WorkerSocket>();
 
 /** Kills and time of the round, for the modes that score by kills */
 function postScore() {
-    if (!game || game.rules.killsToWin === undefined) return;
-    const { kills, elapsed } = game.roundView();
+    if (!game || (game.rules.killsToWin === undefined && !game.rules.levels)) return;
+    const { kills, levels, elapsed } = game.roundView();
     post({
         t: "score",
-        score: { round: game.round, kills, elapsed: Math.floor(elapsed), overtime: game.overtime },
+        score: { round: game.round, kills, levels, elapsed: Math.floor(elapsed), overtime: game.overtime },
     });
 }
 

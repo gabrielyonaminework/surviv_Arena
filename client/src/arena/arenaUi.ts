@@ -1,3 +1,4 @@
+import { GameObjectDefs } from "../../../shared/defs/register.ts";
 import type { Connection } from "../../../shared/net/connection.ts";
 import { formatNet, NetPathLabels } from "./arenaNetStats.ts";
 import { getArenaRules } from "./arenaRules.ts";
@@ -70,6 +71,9 @@ const CSS = `
 #arena-root .arena-hud { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.5); border-radius: 5px; padding: 4px 14px; font-size: 20px; font-weight: bold; display: flex; gap: 12px; align-items: center; white-space: nowrap; }
 #arena-root .arena-hud .you { font-size: 14px; }
 #arena-root .arena-hud .round { color: #ddd; font-size: 14px; font-weight: normal; }
+#arena-root .arena-hud .gungame { font-size: 14px; }
+#arena-root .arena-hud .gungame .weapon { color: #ddd; font-weight: normal; }
+#arena-root .arena-hud .gungame .weapon.knife { color: #ff6a4d; font-weight: bold; }
 #arena-root .arena-player .net { color: #8fd18f; font-size: 12px; margin-left: 6px; }
 #arena-root .arena-net { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.4); border-radius: 4px; padding: 2px 10px; font-size: 12px; color: #cfe8cf; white-space: nowrap; }
 #arena-root .arena-net:empty { display: none; }
@@ -143,14 +147,27 @@ function teamLabel(state: ArenaLobbyState, team: ArenaTeam) {
     return `${TEAM_NAMES[team]} team`;
 }
 
-/** true when the mode is won by kills (deathmatch) and not by rounds */
+/** true when the mode is won by kills or levels (deathmatch, gungame) and not by rounds */
 function scoresByKills(state: ArenaLobbyState) {
-    return getArenaRules(state.mode).killsToWin !== undefined;
+    const rules = getArenaRules(state.mode);
+    return rules.killsToWin !== undefined || rules.levels !== undefined;
 }
 
 /** The teams that have a player: a deathmatch room may have empty teams */
 function activeTeams(state: ArenaLobbyState): ArenaTeam[] {
     return teamIndexes(state).filter((team) => state.players.some((p) => p.team === team));
+}
+
+/** "7/12" for a player of the Gungame: the level of the weapon in use out of the weapons */
+function levelText(reached: number, count: number) {
+    return `${Math.min(reached + 1, count)}/${count}`;
+}
+
+/** Name of the weapon of the level, and whether it is the last one (the knife) */
+function levelWeapon(reached: number, weapons: string[]) {
+    const type = weapons[Math.min(reached, weapons.length - 1)];
+    const def = GameObjectDefs.typeToDefSafe(type) as { name?: string } | undefined;
+    return { name: def?.name ?? type, knife: reached >= weapons.length - 1 };
 }
 
 /** Kills of the round on modes that score by kills, else undefined */
@@ -161,6 +178,8 @@ function killBoard(state: ArenaLobbyState, board: ArenaScoreboard | undefined) {
 
 /** What a team has: kills on deathmatch modes, rounds won on the others */
 function teamPoints(state: ArenaLobbyState, board: ArenaScoreboard | undefined, team: ArenaTeam) {
+    const levels = getArenaRules(state.mode).levels;
+    if (levels) return levelText(killBoard(state, board)?.levels?.[team] ?? 0, levels.weapons.length);
     if (scoresByKills(state)) return killBoard(state, board)?.kills[team] ?? 0;
     return state.score[team] ?? 0;
 }
@@ -520,10 +539,10 @@ export class ArenaUi {
         <div class="arena-panel-wrap"><div class="arena-panel">
             <h2>ARENA</h2>
             <div class="arena-sub">1v1 · 2v2 · 3v3 teams or 1v1v1 free for all on small maps, or
-                Deathmatch and Team Deathmatch with respawn.
+                Deathmatch, Team Deathmatch and Gungame with respawn.
                 Peer to peer: the room creator hosts the match.</div>
             ${this.error ? `<div class="arena-error">${esc(this.error)}</div>` : ""}
-            <div class="arena-row">${this.renderKitSelect()}</div>
+            <div class="arena-row">${this.renderKitSelect(this.createMode)}</div>
             <div class="arena-row"><span>Mode:</span>${modes}</div>
             <div class="arena-row"><button class="arena-btn green" data-act="create">Create room</button></div>
             <div class="arena-row">
@@ -534,7 +553,9 @@ export class ArenaUi {
         </div></div>`;
     }
 
-    private renderKitSelect() {
+    private renderKitSelect(mode: ArenaMode) {
+        // the Gungame hands out the same gear to everybody
+        if (getArenaRules(mode).levels) return `<span>Same gear for everybody</span>`;
         const options = ArenaKits.map((k) => {
             return `<option value="${k.id}" ${k.id === this.kit ? "selected" : ""}>${esc(k.name)}</option>`;
         }).join("");
@@ -562,7 +583,9 @@ export class ArenaUi {
                 : "";
             const ready = p.id === "host" ? "HOST" : p.ready ? "✔ READY" : "…";
             return `<div class="arena-player ${p.id === s.youId ? "you" : ""}">
-                <span>${esc(p.name)}<br><span class="kit">${esc(kitName(p.kit))}</span>
+                <span>${esc(p.name)}<br><span class="kit">${
+                getArenaRules(state.mode).levels ? "" : esc(kitName(p.kit))
+            }</span>
                     <span class="net" data-net="${esc(p.id)}"></span></span>
                 <span>${ready} ${move}</span>
             </div>`;
@@ -614,7 +637,7 @@ export class ArenaUi {
             }).join("");
             body = `
                 <div class="arena-row"><span>Mode:</span>${modes}</div>
-                <div class="arena-row">${this.renderKitSelect()}</div>`;
+                <div class="arena-row">${this.renderKitSelect(state.mode)}</div>`;
             if (isHost) {
                 const can = (s as ArenaHostSession).canStart();
                 actions = `<button class="arena-btn green" data-act="start" ${
@@ -647,7 +670,8 @@ export class ArenaUi {
                 ? `<div class="arena-score">Draw!</div>`
                 : `<div class="arena-score" style="color:${TEAM_COLORS[w]}">${teamLabel(state, w)} wins!</div>`;
             if (scoresByKills(state)) {
-                body += `<div class="arena-sub">Kills: ${scoreLine(state, s.scoreboard)}</div>`;
+                const what = getArenaRules(state.mode).levels ? "Levels" : "Kills";
+                body += `<div class="arena-sub">${what}: ${scoreLine(state, s.scoreboard)}</div>`;
             }
             actions = isHost
                 ? `<button class="arena-btn green" data-act="lobby">Back to lobby</button>`
@@ -655,17 +679,20 @@ export class ArenaUi {
         }
 
         // during a match the pick applies on the next round
-        if (state.phase !== "lobby" && you) {
+        if (state.phase !== "lobby" && you && !getArenaRules(state.mode).levels) {
             const next = this.nextKitText(s);
-            body += `<div class="arena-row">${this.renderKitSelect()}</div>
+            body += `<div class="arena-row">${this.renderKitSelect(state.mode)}</div>
                 <div class="arena-sub">${next ? esc(next) : "Kit changes apply on the next round"}</div>`;
         }
 
         const rules = getArenaRules(state.mode);
-        const goal = rules.killsToWin !== undefined
-            ? `first to ${rules.killsToWin} kills, or most kills after ${formatTime(rules.timeLimit ?? 0)}${
-                rules.overtime ? " (a tie goes to overtime)" : ""
-            }`
+        const tieNote = rules.overtime ? " (a tie goes to overtime)" : "";
+        const goal = rules.levels
+            ? `every kill gives the next weapon, the kill with the knife wins, or highest level after ${
+                formatTime(rules.timeLimit ?? 0)
+            }${tieNote}`
+            : rules.killsToWin !== undefined
+            ? `first to ${rules.killsToWin} kills, or most kills after ${formatTime(rules.timeLimit ?? 0)}${tieNote}`
             : `first to ${rules.roundsToWin} rounds wins`;
         const roomCode = state.room
             ? `<div class="arena-code" data-act="copy-code" title="Click to copy the invite link">${
@@ -692,7 +719,7 @@ export class ArenaUi {
     /** in game kit button + list, players only (spectators have no kit) */
     private renderKitBar(you: ArenaPlayerInfo | undefined) {
         const s = this.session;
-        if (!s || !you) return "";
+        if (!s || !you || getArenaRules(s.state.mode).levels) return "";
         const next = this.nextKitText(s);
         const list = this.kitPickerOpen
             ? `<div class="arena-kitlist">${
@@ -725,19 +752,27 @@ export class ArenaUi {
         countdown: number,
         board: ArenaScoreboard | undefined,
     ) {
-        const score = (team: ArenaTeam) => {
-            return `<span style="color:${TEAM_COLORS[team]}">${teamPoints(state, board, team)}</span>`;
-        };
         const rules = getArenaRules(state.mode);
+        const score = (team: ArenaTeam) => {
+            const levels = rules.levels;
+            if (!levels) return `<span style="color:${TEAM_COLORS[team]}">${teamPoints(state, board, team)}</span>`;
+            // gungame: who, the level and the weapon, the ones on the knife stand out
+            const weapon = levelWeapon(killBoard(state, board)?.levels?.[team] ?? 0, levels.weapons);
+            return `<span class="gungame" style="color:${TEAM_COLORS[team]}">${teamLabel(state, team)} ${
+                teamPoints(state, board, team)
+            } <span class="weapon${weapon.knife ? " knife" : ""}">${
+                weapon.knife ? "KNIFE" : esc(weapon.name)
+            }</span></span>`;
+        };
         // deathmatch: the time left and the kills to win instead of the round
         // the overtime shows OVERTIME instead of the time left: only surviving decides it
-        const label = rules.killsToWin === undefined
+        const label = !scoresByKills(state)
             ? `ROUND ${state.round}`
             : killBoard(state, board)?.overtime
             ? `<b style="color:#ff6a4d">OVERTIME</b> · LAST ALIVE`
-            : `${
-                formatTime((rules.timeLimit ?? 0) - (killBoard(state, board)?.elapsed ?? 0))
-            } · FIRST TO ${rules.killsToWin}`;
+            : `${formatTime((rules.timeLimit ?? 0) - (killBoard(state, board)?.elapsed ?? 0))} · ${
+                rules.levels ? "KNIFE KILL WINS" : `FIRST TO ${rules.killsToWin}`
+            }`;
         const round = `<span class="round">${label}${
             you
                 ? ` · <span class="you" style="color:${TEAM_COLORS[you.team]}">${
@@ -766,7 +801,11 @@ export class ArenaUi {
             const w = state.winner ?? 0;
             // spectators have no team, they just see who won
             const title = w === -1 ? "DRAW" : !you ? "MATCH OVER" : you.team === w ? "VICTORY" : "DEFEAT";
-            const tie = killBoard(state, board)?.overtime ? "Nobody survived the overtime" : "Tied on kills";
+            const tie = killBoard(state, board)?.overtime
+                ? "Nobody survived the overtime"
+                : rules.levels
+                ? "Tied on level"
+                : "Tied on kills";
             const result = w === -1 ? tie : `${teamLabel(state, w)} wins`;
             banner = `<div class="arena-banner">
                 <div class="big" style="${w === -1 ? "" : `color:${TEAM_COLORS[w]}`}">${title}</div>
