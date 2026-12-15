@@ -1,6 +1,7 @@
 import type { Connection } from "../../../shared/net/connection.ts";
 import { api } from "../api.ts";
 import { LocalConnection, RtcConnection } from "./arenaConnections.ts";
+import { ArenaCtlQueue } from "./arenaCtlQueue.ts";
 import { NET_SAMPLE_MS, NetSampler, registerNetStats, unregisterNetStats } from "./arenaNetStats.ts";
 import { getArenaRules } from "./arenaRules.ts";
 import {
@@ -195,6 +196,14 @@ export abstract class ArenaSession {
     /** a player moves to the spectators (lobby only, not for the host) */
     abstract spectate(): void;
     abstract setReady(ready: boolean): void;
+    /** the ready state to show: a guest's own click counts before the host has confirmed it */
+    get wantsReady(): boolean {
+        return !!this.you?.ready;
+    }
+    /** a guest is still opening the channel to the host, its clicks are held until it opens */
+    get connecting(): boolean {
+        return false;
+    }
     abstract close(reason?: string): void;
 }
 
@@ -819,6 +828,11 @@ export class ArenaGuestSession extends ArenaSession {
     private pc: RTCPeerConnection;
     private ctl: RTCDataChannel | null = null;
     private connected = false;
+    /** control messages asked for before the channel to the host opened */
+    private ctlQueue = new ArenaCtlQueue<ArenaCtlMsg>();
+    private ctlOpened = false;
+    /** the last ready the guest asked for, until the host's lobby shows it */
+    private askedReady: boolean | undefined;
     /** this guest's own view of its connection to the host */
     readonly net: NetSampler;
     private netTimer = 0;
@@ -893,8 +907,11 @@ export class ArenaGuestSession extends ArenaSession {
     private setupCtl(channel: RTCDataChannel) {
         this.ctl = channel;
         channel.onopen = () => {
-            this.events.onStatus("");
+            this.ctlOpened = true;
             this.sendCtl({ t: "hello", name: this.name, kit: this.kit });
+            // the host adds this guest on hello, so what was asked for meanwhile goes after it
+            for (const msg of this.ctlQueue.drain()) this.sendCtl(msg);
+            this.events.onStatus("");
         };
         channel.onmessage = (e) => {
             try {
@@ -911,6 +928,7 @@ export class ArenaGuestSession extends ArenaSession {
             case "lobby":
                 this.state = msg.state;
                 this.youId = msg.you;
+                if (this.you?.ready === this.askedReady) this.askedReady = undefined;
                 this.events.onLobby(this.state, this.youId);
                 break;
             case "round": {
@@ -935,7 +953,17 @@ export class ArenaGuestSession extends ArenaSession {
     private sendCtl(msg: ArenaCtlMsg) {
         if (this.ctl?.readyState === "open") {
             this.ctl.send(JSON.stringify(msg));
+        } else if (!this.ctlOpened) {
+            this.ctlQueue.push(msg);
         }
+    }
+
+    get wantsReady() {
+        return this.askedReady ?? super.wantsReady;
+    }
+
+    get connecting() {
+        return !this.ctlOpened;
     }
 
     setKit(kit: string) {
@@ -944,10 +972,12 @@ export class ArenaGuestSession extends ArenaSession {
     }
 
     setTeam(team: ArenaTeam) {
+        this.askedReady = undefined; // the host resets ready on a team change
         this.sendCtl({ t: "setTeam", team });
     }
 
     setReady(ready: boolean) {
+        this.askedReady = ready;
         this.sendCtl({ t: "ready", ready });
     }
 
