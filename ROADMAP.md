@@ -17,6 +17,7 @@ Quando as Issues do GitHub forem ligadas, cada item deste arquivo vira uma issue
 - [x] F2: estrutura de modos (`ArenaRules`: vitória, placar, renascimento, loadout, mapa e gás por modo, ver `ARENA.md`), commit 5db97a98
 - [x] F1: renascimento no mesmo `Player` dentro da partida (`respawn: { type: "timed", delay }`, ver `ARENA.md`), commits 9e74974e e 427e49ea
 - [x] M1: Deathmatch (2 a 4 jogadores) e Team Deathmatch (2 ou 3 por time) no lobby, uma rodada, 15 abates ou 8 min, renasce em 3 s, 2 s de proteção, sem gás (ver `ARENA.md`), commits 6e3c6931, 8d819e64 e f5432a18
+- [x] M1: overtime quando o Deathmatch ou o Team Deathmatch termina empatado no tempo (só os empatados, sem renascer, gás fecha em cerca de 60 s, último vivo vence, ver `ARENA.md`), commit 78af7522
 - [x] Repo preparado para agentes: `AGENTS.md`, `CONTRIBUTING.md` (fluxo de branches, merge com CI verde e revisão opcional), templates de PR e issue, CI em PR para dev e master, `CODEOWNERS`, `NOTICE.md`, `docs/decisions/` e script das issues, commits 9c410711, 409552df, cc5fade9, 7b3407fd, e999bc96 e 592d4c7a
 
 ## Fundações
@@ -69,8 +70,13 @@ times, os abates do time somam).
 - Depende de: F1, F2.
 - Decidido: 15 abates vencem; tempo máximo de 8 minutos; renasce após 3 s; 2 s sem levar dano ao
   nascer; o gás não fecha.
-- Decidido na implementação: partida de uma rodada só (empate no tempo encerra a partida como
-  empate); Deathmatch aceita 2 a 4 jogadores e Team Deathmatch 2 ou 3 por time (iguais); abate no
+- Decidido: empate no topo quando o tempo acaba vai para **overtime** (nota
+  `docs/decisions/0005-deathmatch-overtime.md`): ficam só os empatados (no Team Deathmatch, os times
+  empatados inteiros) e os outros viram espectadores; ninguém renasce (os empatados que esperavam
+  voltam uma última vez, todos começam com vida cheia e o kit); o gás começa a fechar e leva cerca
+  de 60 s para fechar tudo; o último vivo (ou time vivo) vence e os abates do overtime não decidem;
+  se todos morrerem juntos é empate; o HUD mostra "OVERTIME" no lugar do tempo.
+- Decidido na implementação: partida de uma rodada só; Deathmatch aceita 2 a 4 jogadores e Team Deathmatch 2 ou 3 por time (iguais); abate no
   próprio time não conta; a proteção ao nascer aparece com as partículas azuis que o cliente já
   tem (sem campo novo na rede); placar de abates e tempo restante no HUD.
 

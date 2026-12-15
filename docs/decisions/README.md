@@ -31,3 +31,4 @@ elas decidem.
 - [0002](0002-deathmatch-rules.md): regras do Deathmatch e do Team Deathmatch
 - [0003](0003-name-tags.md): nome acima da cabeça
 - [0004](0004-agent-workflow.md): fluxo de trabalho com agentes
+- [0005](0005-deathmatch-overtime.md): overtime no Deathmatch e no Team Deathmatch (substitui a regra de empate da 0002)

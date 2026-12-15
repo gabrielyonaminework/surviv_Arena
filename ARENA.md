@@ -92,14 +92,17 @@ interface ArenaRules {
     spawnProtection: number; // segundos sem levar dano ao começar a rodada e a cada renascimento (0 = não)
     killsToWin?: number; // abates para vencer; com ele o placar e a tela mostram abates
     timeLimit?: number; // segundos; passado o tempo, `victory` é chamada a cada tick
+    overtime?: { gasStages: StageData[] }; // o que acontece quando `victory` pede overtime (veja abaixo)
     loadout(player, arenaPlayer): void; // o que o jogador recebe ao entrar na rodada
-    victory(round: ArenaRoundView): ArenaRoundResult | undefined; // time vencedor, -1 empate
+    // time vencedor, -1 empate, { overtime: times } para prorrogar, undefined para seguir
+    victory(round: ArenaRoundView): ArenaRoundResult | { overtime: ArenaTeam[] } | undefined;
 }
 
 interface ArenaRoundView {
     aliveTeams: ArenaTeam[]; // times com alguém vivo
     kills: number[]; // abates contra outros times, por time
     elapsed: number; // segundos desde o começo da rodada
+    overtime?: ArenaTeam[]; // times que ainda disputam o overtime (undefined antes dele)
 }
 ```
 
@@ -178,8 +181,9 @@ Dois modos separados no lobby, em `ArenaModeRules` (`dm` e `tdm`), as duas regra
 Regras comuns (constantes `DEATHMATCH_*` em `arenaRules.ts`):
 
 - Uma rodada só (`roundsToWin: 1`): vence quem chegar a **15 abates** primeiro (`killsToWin`); se
-  os **8 minutos** (`timeLimit`) acabarem, vence quem tiver mais abates, e empate no topo é empate
-  da partida (`-1`). A regra é `killsVictory(killsToWin, timeLimit)`.
+  os **8 minutos** (`timeLimit`) acabarem, vence quem tiver mais abates, e empate no topo vai para
+  o **overtime** (seção abaixo). A regra é `killsVictory(killsToWin, timeLimit, overtime)`; sem o
+  terceiro argumento, o empate no topo é empate da partida (`-1`).
 - No Team Deathmatch os abates do time somam. Abate no próprio time não conta: colegas não se
   causam dano e o jogo só conta abates contra outro time (`Player.kill`); suicídio também não conta.
 - Renasce **3 s** depois de morrer (`respawn: { type: "timed", delay: 3 }`), com o kit escolhido.
@@ -188,11 +192,55 @@ Regras comuns (constantes `DEATHMATCH_*` em `arenaRules.ts`):
   Para mostrar, o jogador solta as partículas azuis do efeito "last stand" que o cliente já
   desenha (`lastStandEffect`): nenhum campo novo na rede, mas o efeito é discreto e depende do
   traje (partículas de impulso).
-- **Sem gás** (`gas: false`).
+- **Sem gás** (`gas: false`), a não ser no overtime.
 - Na tela: tempo restante, "FIRST TO 15" e os abates de cada time (cores dos times; "YOU" marca
-  o seu no Deathmatch). No fim, VICTORY, DEFEAT ou DRAW com o placar de abates.
+  o seu no Deathmatch). No overtime, "OVERTIME · LAST ALIVE" no lugar do tempo e da meta de abates.
+  No fim, VICTORY, DEFEAT ou DRAW com o placar de abates.
 - O jogo base só esconde o "Waiting for players..." quando o gás começa; sem gás, o `ArenaUi`
   o esconde 1 s depois do começo da rodada.
+
+### Overtime (`ArenaRules.overtime`)
+
+Quando o tempo acaba com empate no topo, `killsVictory` responde `{ overtime: [times empatados] }`
+em vez de `-1` e o `ArenaGame` (`_startOvertime`) faz o seguinte, uma vez:
+
+1. **Só os empatados ficam.** No Deathmatch são os jogadores empatados; no Team Deathmatch, os times
+   empatados com todos os jogadores (com 2 times, empate no topo é sempre os dois). Os outros saem
+   da rodada: quem estava vivo morre (sem abate para ninguém, mensagem de gás no registro de
+   mortes), quem esperava para renascer não volta. Eles **não recebem a tela de fim de jogo**: o
+   servidor põe o cliente deles para seguir (`Client.spectating`) um jogador que ainda luta, o
+   mesmo mecanismo de espectador do jogo base, e troca de alvo quando ele morre. Seguem assim até
+   a rodada acabar, quando a tela de resultado da arena (VICTORY, DEFEAT ou DRAW) aparece.
+2. **Sem renascer.** Os empatados que esperavam para renascer voltam uma última vez, no início do
+   overtime, em um ponto longe dos inimigos e dentro do primeiro círculo seguro. Todos os empatados
+   (os que voltaram e os que estavam vivos, inclusive caídos, que são levantados) ficam com vida
+   cheia e recebem `rules.loadout` de novo (kit completo, munição cheia). Quem morrer depois fica
+   morto e vira espectador como os outros. Sem proteção ao nascer.
+3. **O gás fecha rápido.** `Gas.startWith(stages)` troca os estágios do mapa por
+   `overtime.gasStages` e começa a fechar. No Deathmatch são `DEATHMATCH_OVERTIME_GAS` em
+   `arenaRules.ts`, constante fácil de ajustar (`rad` é fração do tamanho do mapa, `damage` é por
+   tick de gás, a cada 2 s):
+
+   | Estágio | Modo | Duração | Raio | Dano |
+   |---|---|---|---|---|
+   | 1 | espera (mostra o círculo) | 5 s | 0,30 | 4 |
+   | 2 | fecha | 20 s | 0,30 | 4 |
+   | 3 | espera | 5 s | 0,12 | 8 |
+   | 4 | fecha | 15 s | 0,12 | 8 |
+   | 5 | espera | 3 s | 0 | 14 |
+   | 6 | fecha | 12 s | 0 | 20 |
+
+   Total de 60 s. O gás só aparece no overtime: antes dele o Deathmatch continua sem gás.
+4. **O último vivo vence.** A partir daí `victory` recebe `ArenaRoundView.overtime` e age como
+   `eliminationVictory`: vence o último jogador (ou time) vivo. Os abates do overtime continuam no
+   placar, mas não decidem. Se todos morrerem juntos, é empate (`-1`, "Nobody survived the
+   overtime"). Durante o overtime a vitória só é decidida no fim de cada tick do jogo
+   (`ArenaGame.update`), depois de contar todas as mortes do tick; assim duas mortes no mesmo tick
+   do gás são empate, e não vitória de quem aparece por último na lista.
+
+O `ArenaScoreboard` enviado ao HUD ganhou `overtime` (o anfitrião manda a cada 500 ms). Uma regra com
+`overtime` indefinido (todos os outros modos) nunca entra em overtime: `ArenaGame` trata um pedido
+de overtime sem `rules.overtime` como empate.
 
 Limites conhecidos: se quase todos saem no meio da partida, o jogador que fica espera o tempo
 acabar (a partida só termina por abates ou tempo); a proteção não termina ao atirar.
