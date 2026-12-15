@@ -9,7 +9,8 @@ jogadores se encontrarem (código da sala) e trocarem os dados de conexão.
 1. No menu principal, clique em **Arena 1v1 · 2v2 · 3v3 · 1v1v1**.
 2. Escolha o kit e o modo e clique em **Create room**. Compartilhe o código de 5 letras.
 3. Os amigos clicam em **Arena**, digitam o código e clicam em **Join room**, depois em **Ready**.
-4. Com todos os times completos e todos prontos, o anfitrião clica em **Start match**.
+4. Com todos os times completos e todos prontos, o anfitrião clica em **Start match**. O anfitrião
+   pode completar um time com bots (**+ bot**, veja a seção "Bots").
 
 Modos:
 
@@ -347,6 +348,60 @@ e o efeito em `augmentEffects.ts`. O teste confere que o catálogo e os números
 
 Limites: não há vida máxima maior (a vida do `Player` é limitada a 100 e a tela só conhece 100); o
 fogo não tem sprite; no 2v2 o abate conta quando o inimigo é derrubado.
+## Bots
+
+O anfitrião pode encher vagas dos times com bots (F3 do `ROADMAP.md`). Decisões em
+`docs/decisions/0009-bots.md`.
+
+**No lobby** (só o anfitrião, só antes de começar): cada time com vaga livre mostra **+ bot**; o
+bot entra na hora, já "pronto", e tem **✕** para sair. Um seletor **Bots** escolhe o nível dos
+próximos bots (Easy, Normal, Hard). Bots ocupam vagas como qualquer jogador: contam no time, o
+modo exige os mesmos times cheios, renascem nos modos com renascimento, fazem abates que valem
+para o time e aparecem no placar e no feed de abates. Os bots não ocupam um lugar de espectador e
+não usam rede.
+
+**Provisório** (decisão do usuário ainda em aberto): no máximo **8 bots por sala** e os **3 níveis**,
+padrão **Normal**. Tudo isso está em `client/src/arena/arenaBots.ts` (`ARENA_MAX_BOTS`,
+`ArenaBotLevels`, `BotSkills`, `ARENA_DEFAULT_BOT_LEVEL`) e é só trocar ali.
+
+**Como funciona** (código em `client/src/arena/host/bots/`, no worker do anfitrião):
+
+- **Jogador sem cliente.** Um bot é um `Player` normal com um `BotClient` (um `Client` que
+  descarta toda mensagem e tem o socket "fechado", então o jogo nem monta o pacote de rede dele).
+  O `Player` compartilhado não muda. O bot joga mandando para `Player.handleInput` o mesmo
+  `InputMsg` que um cliente mandaria, então vale tudo o que vale para um jogador (velocidade,
+  recarga, cura, proteção ao nascer).
+- **`BotManager`** (`botManager.ts`) é a API de quem controla os bots: `add`, `remove`, `sleep`,
+  `wake`, `count(tipo)`, e mede o próprio custo (`updateMs`, `thinks`). `ArenaGame.bots` o
+  expõe. Cada bot decide a cada `BOT_THINK_INTERVAL` (0,1 s), cada um em um momento diferente
+  (revezam entre os ticks); entre duas decisões o jogo move o bot com a última entrada.
+  Bot dormindo não pensa e fica parado.
+- **Navegação** (`botNav.ts`). Uma grade de ocupação de 2 unidades feita uma vez por rodada a
+  partir dos obstáculos que bloqueiam (`map.obstacles`), com o raio do jogador somado, mais uma
+  grade fina de 0,5 para saber se uma linha reta é andável. A\* de 8 direções sem cortar quina e
+  suavização do caminho. Se o bot para de andar, refaz o caminho e dá um empurrão para o lado.
+- **Percepção** (`botPerception.ts`). Vê o inimigo mais próximo dentro do alcance da luneta (mínimo
+  28) sem obstáculo que pare bala no meio (a mesma regra da bala). Lembra onde viu o inimigo
+  por alguns segundos. Procura cura ou munição no chão perto quando precisa.
+- **Mira e tiro** (`botBrain.ts`). Mira no alvo com antecipação do movimento e um erro de ângulo
+  sorteado a cada decisão. Só atira depois do tempo de reação. Escolhe entre as duas armas pela
+  distância e pela munição, recarrega quando ninguém está por perto e troca de arma ou usa a
+  faca quando a munição acaba. Um bot com `meleeOnly` só usa a arma branca.
+- **Estados**: `patrol` (anda para onde acha que há inimigos, pega item que precisa, volta para
+  dentro do gás), `chase` (vai ao último ponto onde viu o inimigo), `attack` (mira, atira e anda
+  de lado ou chega perto conforme a arma), `flee` (corre para longe e para trás de obstáculo quando
+  a vida está baixa) e `heal` (usa bandagem ou kit de saúde quando ninguém está atirando).
+- **Dificuldade** (`BotSkills`): erro de mira (desvio padrão em graus), tempo de reação, agressividade
+  (quanto procura o inimigo e se arrisca), antecipação do alvo, vida para fugir e vida para curar.
+
+Fora do que existe hoje, e que as campanhas pedem (`docs/design/m5-campaigns.md`): vida máxima e
+multiplicadores de dano e de velocidade por bot (precisam de campos no `Player` compartilhado),
+bots em um time além de `teamCount` sem lotar o grupo, reanimar companheiros, usar granadas e
+reconstruir a grade quando um obstáculo é destruído. `BotProfile` (`arenaBots.ts`) é o lugar dos
+campos de um tipo de bot.
+
+**Medidas** (motor do jogo, Node, `tests/src/arenaBots.test.ts` e um script de 30 s de partida):
+veja a nota `0009-bots.md`.
 
 ## Rodando localmente
 
