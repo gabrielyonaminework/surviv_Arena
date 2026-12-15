@@ -84,6 +84,9 @@ Hoje todos os modos usam o mesmo mapa pequeno `arena`, gerado. A ideia é desenh
 alguns inspirados em mapas famosos (por exemplo um mapa no estilo do Nuketown, do Call of Duty, que é
 ótimo para Deathmatch), e classificar cada mapa pelos modos em que ele funciona.
 
+- Direção do usuário: mapas **envolventes e ricos em detalhes**, usando o máximo do que o jogo original já tem
+  (construções, subterrâneo em camadas e bunkers, salas com segredos), com recriações inspiradas em mapas de
+  Counter-Strike, Call of Duty e Battlefield, cada mapa classificado pelos modos em que funciona.
 - Peças: formato para mapa feito à mão (posições fixas de construções, obstáculos, coberturas e pontos
   de nascimento por time) em cima de `shared/defs/mapDefs.ts`; ferramenta ou fluxo simples para
   desenhar e testar um mapa; cada modo declara em `ArenaRules` a lista de mapas que aceita (no lugar
@@ -94,8 +97,11 @@ alguns inspirados em mapas famosos (por exemplo um mapa no estilo do Nuketown, d
   `docs/design/m5-campaigns.md`).
 - Cuidado: "inspirado em" é a planta e o ritmo do mapa; nome, arte e marcas do original não entram
   (são de terceiros).
-- Em aberto: quais mapas na primeira leva e para quais modos; como o mapa é escolhido (anfitrião
-  escolhe, votação ou sorteio); se o mapa da campanha entra neste item ou no M5.
+- Desenho proposto: `docs/design/f4-maps.md`, aguardando aprovação.
+- Em aberto: quais mapas na primeira leva e para quais modos; quais recriações vêm primeiro; como o mapa é
+  escolhido (anfitrião escolhe, votação ou sorteio); se o mapa da campanha entra neste item ou no M5; tamanho
+  máximo do mapa pelo desempenho P2P (proposta: 200 de lado, a medir); mapas assimétricos; segredos só com o que
+  o jogo já tem ou também com peças novas; bots no subterrâneo.
 
 ## Modos
 
@@ -185,6 +191,24 @@ Hoje o jogo só mostra o nome de quem é do seu time (`client/src/objects/player
 - Depende de: nada. Só mexe no cliente.
 - Em aberto: o padrão de cada modo (por exemplo, todos no free for all).
 
+### Q2. Loadouts personalizados
+
+Hoje o jogador escolhe 1 de 4 kits fixos (`ArenaKits` em `client/src/arena/arenaTypes.ts`). A ideia é cada
+jogador montar e guardar os seus próprios conjuntos e escolher qual usar na sala.
+
+- **Situação: depois** (não é para agora). Só entra na fila depois que os modos e os mapas estiverem estáveis.
+- Peças: tela para montar o conjunto (armas, armadura, cura, mira) com a lista de itens permitidos; salvar e
+  carregar vários conjuntos; escolha do conjunto na sala (no lugar do kit de hoje); cada modo declara em
+  `ArenaRules` se aceita loadout próprio (`loadout` já é por modo; falta o campo que diz sim ou não).
+  Exemplo: o Gungame **não aceita** (a arma vem do nível, `GUNGAME_WEAPONS`).
+- Critério de pronto: o jogador monta e salva pelo menos 2 conjuntos, escolhe um na sala, e o anfitrião
+  valida o conjunto antes da partida (nada fora da lista, nada acima do limite do modo); o modo que não
+  aceita mostra o motivo e usa o loadout fixo dele; os modos atuais continuam passando nos testes.
+- Depende de: F2 (feito). Mexe no lobby e no anfitrião (que valida e entrega o conjunto escolhido).
+- Em aberto (decisão do usuário): onde salvar (no navegador, como o Q1, ou numa conta); limites de poder por
+  modo para não desequilibrar (por exemplo, sem lançador nem arma de elite fora do kit, ou "pontos" por
+  item); quantos conjuntos por jogador.
+
 ## Backlog técnico
 
 - [x] Ready perdido: quem entra e clica em Ready antes de o canal com o anfitrião abrir ficava como
@@ -195,9 +219,11 @@ Hoje o jogo só mostra o nome de quem é do seu time (`client/src/objects/player
 
 ## Ordem sugerida
 
-1. Q1, nomes: pequeno e independente, entrega algo visível logo.
-2. F2, estrutura de modos: todos os modos dependem dela.
-3. F1, renascimento, e depois M1 (deathmatch), que é o primeiro modo a usá-lo e serve de teste.
-4. M2 (gungame) e M3 (augments): reaproveitam F1 e F2.
-5. F3, bots, e depois M4 (arena PvE), que é o menor modo com bots.
-6. M5, campanhas: por último, depende de tudo e precisa de desenho próprio.
+Já feitos: Q1, F2, F1, M1, M2, M3 e F3 (ver "Feito"). O que falta, nesta ordem:
+
+1. M4, arena PvE: o menor modo com bots, e o F3 já está pronto.
+2. F4, mapas desenhados: antes do M5, porque a campanha usa o formato de mapa fixo (proposta: o F4 escreve
+   o `mapGen.layout`, que o M5 reaproveita). O desenho está em `docs/design/f4-maps.md`, aguardando aprovação. O F4 não depende do
+   M4 e os dois podem trocar de lugar.
+3. M5, campanhas: por último, depende de tudo (inclusive do F4) e precisa de desenho próprio.
+4. Q2, loadouts personalizados: depois, quando os modos e os mapas estiverem estáveis.
