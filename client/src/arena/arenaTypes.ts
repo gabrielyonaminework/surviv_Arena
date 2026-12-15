@@ -101,6 +101,10 @@ export const ArenaKits: ArenaKit[] = [
     },
 ];
 
+export function isArenaKit(id: unknown): id is string {
+    return typeof id === "string" && ArenaKits.some((k) => k.id === id);
+}
+
 export function getArenaKit(id: string): ArenaKit {
     return ArenaKits.find((k) => k.id === id) ?? ArenaKits[0];
 }

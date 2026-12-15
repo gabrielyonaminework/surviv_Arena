@@ -31,6 +31,8 @@ export interface ArenaAppBridge {
 const TEAM_NAMES = ["Blue", "Red", "Green"] as const;
 const TEAM_COLORS = ["#4a8fe7", "#e74a4a", "#5cc35c"] as const;
 const KIT_KEY = "survev_arena_kit";
+/** not bound by the game (see inputBinds.ts) */
+const KIT_PICKER_KEY = "KeyK";
 
 const CSS = `
 #arena-root { position: fixed; inset: 0; z-index: 1000; pointer-events: none; font-family: "Roboto Condensed", Arial, sans-serif; color: #fff; }
@@ -69,6 +71,11 @@ const CSS = `
 #arena-root .arena-player .net { color: #8fd18f; font-size: 12px; margin-left: 6px; }
 #arena-root .arena-net { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.4); border-radius: 4px; padding: 2px 10px; font-size: 12px; color: #cfe8cf; white-space: nowrap; }
 #arena-root .arena-net:empty { display: none; }
+#arena-root .arena-kitbar { position: absolute; top: 72px; left: 50%; transform: translateX(-50%); pointer-events: auto; text-align: center; }
+#arena-root .arena-kitbar .arena-btn.small { font-size: 13px; padding: 4px 10px; opacity: 0.85; }
+#arena-root .arena-kitlist { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; background: rgba(0,0,0,0.7); border-radius: 5px; padding: 6px; }
+#arena-root .arena-kitlist .arena-btn.small { opacity: 1; text-align: left; }
+#arena-root .arena-next-kit { color: #ffd54a; font-size: 13px; margin-top: 4px; }
 #arena-root .arena-banner { position: absolute; bottom: 20%; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.65); border-radius: 6px; padding: 14px 26px; text-align: center; pointer-events: auto; }
 #arena-root .arena-banner .big { font-size: 34px; font-weight: bold; }
 #arena-root .arena-banner .small { font-size: 16px; color: #ccc; margin-top: 4px; }
@@ -149,6 +156,8 @@ export class ArenaUi {
     private lastRenderKey = "";
     private kit = localStorage.getItem(KIT_KEY) ?? ArenaKits[0].id;
     private createMode: ArenaMode = "1v1";
+    /** in game kit picker, a new pick applies on the next round */
+    private kitPickerOpen = false;
 
     constructor(readonly app: ArenaAppBridge) {
         const style = document.createElement("style");
@@ -163,6 +172,18 @@ export class ArenaUi {
         this.root.addEventListener("change", (e) => this.onChange(e));
         // don't let the game input handler eat key presses on our inputs
         this.root.addEventListener("keydown", (e) => e.stopPropagation());
+        // the game listens for clicks on the whole window: clicking the kit picker would shoot
+        for (const type of ["mousedown", "mouseup", "pointerdown", "pointerup", "touchstart"]) {
+            this.root.addEventListener(type, (e) => e.stopPropagation());
+        }
+        // K opens the kit picker while playing
+        window.addEventListener("keydown", (e) => {
+            if (e.code !== KIT_PICKER_KEY || e.repeat || !this.session?.you || !this.app.isInGame()) return;
+            const active = document.activeElement;
+            if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return;
+            this.kitPickerOpen = !this.kitPickerOpen;
+            this.render(true);
+        });
 
         setInterval(() => {
             this.render();
@@ -312,6 +333,13 @@ export class ArenaUi {
             case "move":
                 host?.movePlayer(arg, Number(target.dataset.team));
                 break;
+            case "kit-picker":
+                this.kitPickerOpen = !this.kitPickerOpen;
+                break;
+            case "pick-kit":
+                this.pickKit(arg);
+                this.kitPickerOpen = false;
+                break;
             case "spectate":
                 this.session?.spectate();
                 break;
@@ -334,12 +362,25 @@ export class ArenaUi {
         this.render(true);
     }
 
+    private pickKit(kit: string) {
+        if (!ArenaKits.some((k) => k.id === kit)) return;
+        this.kit = kit;
+        localStorage.setItem(KIT_KEY, kit);
+        this.session?.setKit(kit);
+    }
+
+    /** "Next round: Marksman (Mosin + MP5)" when the pick differs from the kit in use */
+    private nextKitText(s: ArenaSession) {
+        const you = s.you;
+        if (!you || s.state.phase === "lobby" || you.kit === this.kit) return "";
+        return `Next round: ${kitName(this.kit)}`;
+    }
+
     private onChange(e: Event) {
         const target = e.target as HTMLSelectElement;
         if (target.id === "arena-kit") {
-            this.kit = target.value;
-            localStorage.setItem(KIT_KEY, this.kit);
-            this.session?.setKit(this.kit);
+            this.pickKit(target.value);
+            this.render(true);
         }
     }
 
@@ -360,6 +401,7 @@ export class ArenaUi {
             this.error,
             countdown,
             this.createMode,
+            this.kitPickerOpen,
             this.kit,
             // measurements are updated in place by updateNet()
             s ? { ...s.state, net: undefined, hostPerf: undefined } : undefined,
@@ -573,6 +615,13 @@ export class ArenaUi {
                 : `<div class="arena-status">Waiting for the host…</div>`;
         }
 
+        // during a match the pick applies on the next round
+        if (state.phase !== "lobby" && you) {
+            const next = this.nextKitText(s);
+            body += `<div class="arena-row">${this.renderKitSelect()}</div>
+                <div class="arena-sub">${next ? esc(next) : "Kit changes apply on the next round"}</div>`;
+        }
+
         const roomCode = state.room
             ? `<div class="arena-code" data-act="copy-code" title="Click to copy the invite link">${
                 esc(state.room)
@@ -593,6 +642,29 @@ export class ArenaUi {
             ${this.renderSpectators(s)}
             <div class="arena-row">${actions}<button class="arena-btn red" data-act="leave">Leave room</button></div>
         </div></div>`;
+    }
+
+    /** in game kit button + list, players only (spectators have no kit) */
+    private renderKitBar(you: ArenaPlayerInfo | undefined) {
+        const s = this.session;
+        if (!s || !you) return "";
+        const next = this.nextKitText(s);
+        const list = this.kitPickerOpen
+            ? `<div class="arena-kitlist">${
+                ArenaKits.map((k) => {
+                    return `<button class="arena-btn small ${
+                        k.id === this.kit ? "sel" : ""
+                    }" data-act="pick-kit" data-arg="${k.id}">${esc(k.name)}</button>`;
+                }).join("")
+            }<div class="arena-sub">Applies on the next round</div></div>`
+            : "";
+        return `<div class="arena-kitbar">
+            <button class="arena-btn small grey" data-act="kit-picker" title="Change kit for the next round">Kit [K]: ${
+            esc(kitName(you.kit))
+        }</button>
+            ${next ? `<div class="arena-next-kit">${esc(next)}</div>` : ""}
+            ${list}
+        </div>`;
     }
 
     private roundResultText(state: ArenaLobbyState) {
@@ -617,7 +689,7 @@ export class ArenaUi {
         // 2 teams: blue score · round · red score, free for all: round · every score
         const hud = `<div class="arena-hud">${
             teams.length === 2 ? `${score(0)}${round}${score(1)}` : `${round}${teams.map(score).join("")}`
-        }</div><div class="arena-net" data-net="hud"></div>`;
+        }</div><div class="arena-net" data-net="hud"></div>${this.renderKitBar(you)}`;
 
         let banner = "";
         if (state.phase === "intermission") {

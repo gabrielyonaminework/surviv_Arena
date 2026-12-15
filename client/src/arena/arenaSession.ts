@@ -17,6 +17,7 @@ import {
     type ArenaRoundResult,
     type ArenaTeam,
     type FromWorkerMsg,
+    isArenaKit,
     type ToWorkerMsg,
 } from "./arenaTypes.ts";
 
@@ -216,6 +217,8 @@ export class ArenaHostSession extends ArenaSession {
     private spectateTokens = new Map<string, string>();
     /** last kit each guest picked, so a spectator taking a slot keeps it */
     private peerKits = new Map<string, string>();
+    /** kits picked during a match, applied when the next round starts (hidden until then) */
+    private nextKits = new Map<string, string>();
     private netTimer = 0;
     private perfSamples = 0;
     private perfTickSum = 0;
@@ -330,6 +333,7 @@ export class ArenaHostSession extends ArenaSession {
         const specIdx = this.spectatorIndex(peerId);
         if (specIdx !== -1) this.state.spectators.splice(specIdx, 1);
         this.peerKits.delete(peerId);
+        this.nextKits.delete(peerId);
         this.broadcastLobby();
     }
 
@@ -382,8 +386,9 @@ export class ArenaHostSession extends ArenaSession {
                 return;
             }
             case "setKit":
+                if (!isArenaKit(msg.kit)) break;
                 this.peerKits.set(peer.id, msg.kit);
-                if (player) player.kit = msg.kit;
+                if (player) this.setPlayerKit(player, msg.kit);
                 break;
             case "setTeam": {
                 if (this.state.phase !== "lobby" || !this.isValidTeam(msg.team) || !this.teamHasRoom(msg.team)) {
@@ -615,6 +620,7 @@ export class ArenaHostSession extends ArenaSession {
     backToLobby() {
         clearTimeout(this.roundTimeout);
         this.postWorker({ t: "stop" });
+        this.applyNextKits();
         this.state.phase = "lobby";
         this.state.score = emptyScore(this.state.mode);
         this.state.round = 0;
@@ -637,6 +643,7 @@ export class ArenaHostSession extends ArenaSession {
         this.state.phase = "playing";
         const round = this.state.round;
 
+        this.applyNextKits();
         const roundPlayers: ArenaRoundPlayer[] = this.state.players.map((p) => ({
             id: p.id,
             joinToken: randomToken(),
@@ -723,9 +730,30 @@ export class ArenaHostSession extends ArenaSession {
 
     setKit(kit: string) {
         const you = this.you;
-        if (!you) return;
-        you.kit = kit;
+        if (!you || !isArenaKit(kit)) return;
+        this.setPlayerKit(you, kit);
         this.broadcastLobby();
+    }
+
+    /**
+     * In the lobby the kit changes right away. During a match it's kept for the next round:
+     * player.kit is what everyone sees, so the new pick stays hidden until the round starts.
+     */
+    private setPlayerKit(player: ArenaPlayerInfo, kit: string) {
+        if (this.state.phase === "lobby") {
+            player.kit = kit;
+            this.nextKits.delete(player.id);
+        } else {
+            this.nextKits.set(player.id, kit);
+        }
+    }
+
+    private applyNextKits() {
+        for (const player of this.state.players) {
+            const kit = this.nextKits.get(player.id);
+            if (kit) player.kit = kit;
+        }
+        this.nextKits.clear();
     }
 
     setTeam(team: ArenaTeam) {
