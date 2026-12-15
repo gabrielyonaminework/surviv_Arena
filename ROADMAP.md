@@ -111,6 +111,7 @@ e um final.
 - Depende de: F1, F2, F3 (com hordas), mapas novos e um sistema de objetivos.
 - Item grande: precisa de desenho próprio antes de começar (mapas, tipos de inimigo, diretor de
   hordas, pontos de salvamento, regras de reanimação e de derrota).
+- Desenho proposto: `docs/design/m5-campaigns.md`, aguardando aprovação.
 
 ## Qualidade de vida
 
