@@ -344,3 +344,213 @@ describe("Arena rules", () => {
         expect(new Set(joined.map((p) => p.teamId)).size).toBe(4);
     });
 });
+
+describe("Arena respawn", () => {
+    const DELAY = 3;
+
+    function respawnRules(base: "1v1" | "2v2" | "1v1v1" = "1v1"): ArenaRules {
+        return {
+            ...getArenaRules(base),
+            id: "respawn-test",
+            gas: false,
+            respawn: { type: "timed", delay: DELAY },
+            // the round never ends, like a deathmatch that has not reached its goal
+            victory: () => undefined,
+        };
+    }
+
+    function gameOverMsgs(player: Player) {
+        return player.client.msgsToSend.filter((m) => m.type === net.MsgType.GameOver).length;
+    }
+
+    /** One hit: on a team mode with a living teammate it only knocks the player down */
+    function hit(player: Player, source: Player) {
+        player.damage({
+            amount: 999,
+            damageType: GameConfig.DamageType.Player,
+            dir: v2.randomUnit(),
+            source,
+        });
+    }
+
+    test("A dead player waits, then comes back in the same Player and the same game", () => {
+        const { game, players } = createArena(respawnRules());
+        const [a, b] = joinAll(game, players);
+        game.step(ARENA_ROUND_COUNTDOWN + 0.5);
+
+        kill(b, a);
+        expect(b.dead).toBe(true);
+        expect(game.playerBarn.livingPlayers).not.toContain(b);
+
+        // still waiting
+        game.step(DELAY - 1);
+        expect(b.dead).toBe(true);
+
+        game.step(2);
+        expect(b.dead).toBe(false);
+        expect(b.health).toBe(GameConfig.player.health);
+        expect(game.playerBarn.livingPlayers).toContain(b);
+        expect(game.playerBarn.players.length).toBe(2);
+        expect(game.playerBarn.players).toContain(b);
+        expect(game.over).toBe(false);
+    });
+
+    test("The client of the dead player gets no game over message", () => {
+        const { game, players } = createArena(respawnRules("1v1v1"));
+        const [a, b] = joinAll(game, players);
+        game.step(ARENA_ROUND_COUNTDOWN + 0.5);
+
+        kill(b, a);
+        game.step(DELAY + 1);
+        expect(b.dead).toBe(false);
+        expect(b.sentGameOverMsg).toBe(false);
+        expect(gameOverMsgs(b)).toBe(0);
+    });
+
+    test("Modes without respawn keep the dead dead and send the game over message", () => {
+        const { game, players } = createArena({ ...respawnRules("1v1v1"), respawn: { type: "none" } });
+        const [a, b] = joinAll(game, players);
+        game.step(ARENA_ROUND_COUNTDOWN + 0.5);
+
+        kill(b, a);
+        game.step(60);
+        expect(b.dead).toBe(true);
+        expect(b.sentGameOverMsg).toBe(true);
+        expect(gameOverMsgs(b)).toBe(1);
+    });
+
+    test("The respawned player gets the kit picked at that moment, the old items stay on the ground", () => {
+        const { game, players } = createArena(respawnRules(), ["assault", "assault"]);
+        const [a, b] = joinAll(game, players);
+        game.step(ARENA_ROUND_COUNTDOWN + 0.5);
+        expect(b.weapons[0].type).toBe("ak47");
+
+        const deathPos = v2.copy(b.pos);
+        kill(b, a);
+        // the kit swapped (key K) while dead
+        game.setKit("p1", "cqb");
+        const dropped = game.lootBarn.loots.filter((l) => l.type === "ak47");
+        expect(dropped.length).toBe(1);
+        expect(v2.distance(dropped[0].pos, deathPos)).toBeLessThan(10);
+
+        game.step(DELAY + 1);
+        expect(b.dead).toBe(false);
+        expect(b.weapons[0].type).toBe("spas12");
+        expect(b.weapons[1].type).toBe("vector");
+        expect(b.activeWeapon).toBe("spas12");
+        expect(b.helmet).toBe("helmet02");
+        expect(b.chest).toBe("chest02");
+        expect(b.backpack).toBe("backpack02");
+        expect(b.invManager.get("12gauge")).toBeGreaterThan(0);
+        expect(b.invManager.get("762mm")).toBe(0);
+        expect(b.invManager.get("healthkit")).toBe(1);
+        // the dropped gun is still there, nobody took it back
+        expect(game.lootBarn.loots.some((l) => l.type === "ak47")).toBe(true);
+    });
+
+    test("Respawns on a free spot away from the enemy, every time", () => {
+        const { game, players } = createArena(respawnRules());
+        const [a, b] = joinAll(game, players);
+        game.step(ARENA_ROUND_COUNTDOWN + 0.5);
+
+        for (let i = 0; i < 20; i++) {
+            kill(b, a);
+            game.step(DELAY + 1);
+            expect(b.dead).toBe(false);
+            expect(game.map.canPlayerSpawn(b.pos)).toBe(true);
+            expect(v2.distance(b.pos, a.pos)).toBeGreaterThanOrEqual(GameConfig.player.minSpawnRad);
+        }
+    });
+
+    test("Kills of the match stay after dying and respawning", () => {
+        const { game, players } = createArena(respawnRules());
+        const [a, b] = joinAll(game, players);
+        game.step(ARENA_ROUND_COUNTDOWN + 0.5);
+
+        kill(b, a);
+        expect(a.kills).toBe(1);
+        game.step(DELAY + 1);
+
+        // the one that got killed makes a kill, then dies again
+        kill(a, b);
+        expect(b.kills).toBe(1);
+        game.step(DELAY + 1);
+        kill(b, a);
+        game.step(DELAY + 1);
+
+        expect(a.kills).toBe(2);
+        expect(b.kills).toBe(1);
+        expect(a.dead).toBe(false);
+        expect(b.dead).toBe(false);
+    });
+
+    test("A dead player waiting does not count as alive for the elimination rule", () => {
+        const rules: ArenaRules = { ...respawnRules(), victory: eliminationVictory };
+        const { game, players, results } = createArena(rules);
+        const [a, b] = joinAll(game, players);
+        game.step(ARENA_ROUND_COUNTDOWN + 0.5);
+
+        kill(b, a);
+        expect(game.over).toBe(true);
+        expect(results).toEqual([0]);
+
+        // the round ended while b was waiting: it gets the end message it was spared
+        game.step(0.5);
+        expect(b.dead).toBe(true);
+        expect(gameOverMsgs(b)).toBe(1);
+        game.step(DELAY + 1);
+        expect(b.dead).toBe(true);
+    });
+
+    test("A downed player can be revived and only respawns after dying", () => {
+        const { game, players } = createArena(respawnRules("2v2"));
+        const [a1, a2, b1, b2] = joinAll(game, players);
+        game.step(ARENA_ROUND_COUNTDOWN + 0.5);
+
+        // b1 is downed, not dead: nothing is scheduled
+        hit(b1, a1);
+        expect(b1.downed).toBe(true);
+        expect(b1.dead).toBe(false);
+
+        // its teammate revives it
+        v2.set(b2.pos, b1.pos);
+        b2.revive(b1);
+        game.step(GameConfig.player.reviveDuration + 0.5);
+        expect(b1.downed).toBe(false);
+        expect(b1.dead).toBe(false);
+        game.step(DELAY + 1);
+        expect(b1.dead).toBe(false);
+        expect(b1.kills).toBe(0);
+
+        // downed again, and now it dies: it comes back after the delay
+        hit(b1, a2);
+        expect(b1.downed).toBe(true);
+        game.step(GameConfig.player.downedDamageBuffer + 0.5);
+        hit(b1, a2);
+        expect(b1.dead).toBe(true);
+        game.step(DELAY + 1);
+        expect(b1.dead).toBe(false);
+        expect(b1.downed).toBe(false);
+        expect(b1.health).toBe(GameConfig.player.health);
+    });
+
+    test("The team counts the player as alive again after the respawn", () => {
+        const { game, players } = createArena(respawnRules("2v2"));
+        const [a1, , b1, b2] = joinAll(game, players);
+        game.step(ARENA_ROUND_COUNTDOWN + 0.5);
+
+        // both of team b die
+        kill(b1, a1);
+        kill(b2, a1);
+        expect(b1.dead).toBe(true);
+        expect(b2.dead).toBe(true);
+        expect(b1.group!.livingPlayers.length).toBe(0);
+        expect(b1.group!.allDeadOrDisconnected).toBe(true);
+
+        game.step(DELAY + 3);
+        expect(b1.dead).toBe(false);
+        expect(b2.dead).toBe(false);
+        expect(b1.group!.livingPlayers).toContain(b1);
+        expect(b1.group!.allDeadOrDisconnected).toBe(false);
+    });
+});

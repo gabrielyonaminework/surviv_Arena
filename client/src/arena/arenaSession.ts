@@ -745,6 +745,10 @@ export class ArenaHostSession extends ArenaSession {
             this.nextKits.delete(player.id);
         } else {
             this.nextKits.set(player.id, kit);
+            // a mode with respawn hands the new kit out when the player comes back
+            if (this.state.phase === "playing") {
+                this.postWorker({ t: "setKit", round: this.state.round, id: player.id, kit });
+            }
         }
     }
 
