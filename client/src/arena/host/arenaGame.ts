@@ -5,7 +5,15 @@ import { GameObjectDefs } from "../../../../shared/defs/register.ts";
 import { GameConfig, TeamMode } from "../../../../shared/gameConfig.ts";
 import { util } from "../../../../shared/utils/util.ts";
 import { v2, type Vec2 } from "../../../../shared/utils/v2.ts";
-import { ARENA_ROUND_COUNTDOWN, type ArenaMode, type ArenaRoundPlayer, getArenaKit } from "../arenaTypes.ts";
+import {
+    ARENA_ROUND_COUNTDOWN,
+    type ArenaMode,
+    ArenaModeTeamCount,
+    type ArenaRoundPlayer,
+    type ArenaRoundResult,
+    type ArenaTeam,
+    getArenaKit,
+} from "../arenaTypes.ts";
 
 type InventoryItem = Parameters<Player["invManager"]["set"]>[0];
 
@@ -13,6 +21,8 @@ const ArenaModeToTeamMode: Record<ArenaMode, TeamMode> = {
     "1v1": TeamMode.Solo,
     "2v2": TeamMode.Duo,
     "3v3": TeamMode.Squad,
+    // free for all, every player is its own team
+    "1v1v1": TeamMode.Solo,
 };
 
 /** Max seconds to wait for every player to connect before starting anyway */
@@ -21,7 +31,7 @@ const JOIN_TIMEOUT = 15;
 /**
  * A regular survev Game with arena rules:
  * - Only the players of the match can join (one join token per player)
- * - Each team spawns on opposite sides of a small map with a fixed kit
+ * - Each team spawns evenly spread around a small map with a fixed kit
  * - The round starts when everyone joined, after a short countdown where players are frozen
  * - The round ends when only one team is left alive (or nobody, which is a draw)
  */
@@ -29,8 +39,9 @@ export class ArenaGame extends Game {
     readonly arenaPlayers: ArenaRoundPlayer[];
     readonly round: number;
 
-    /** groups for team A and B on team modes */
-    private _teamGroups: [Group | undefined, Group | undefined] = [undefined, undefined];
+    readonly teamCount: number;
+    /** one group per team on team modes */
+    private _teamGroups: Array<Group | undefined> = [];
     private _slotByPlayer = new Map<Player, number>();
     private _spawnAngle = Math.random() * Math.PI * 2;
 
@@ -43,7 +54,7 @@ export class ArenaGame extends Game {
         mode: ArenaMode,
         round: number,
         players: ArenaRoundPlayer[],
-        readonly onRoundOver: (winner: 0 | 1 | -1) => void,
+        readonly onRoundOver: (winner: ArenaRoundResult) => void,
     ) {
         super(id, {
             mapName: "arena",
@@ -51,15 +62,15 @@ export class ArenaGame extends Game {
         });
         this.arenaPlayers = players;
         this.round = round;
+        this.teamCount = ArenaModeTeamCount[mode];
 
         // we control when the round starts
         this.preventStart = true;
 
         if (this.isTeamMode) {
-            this._teamGroups = [
-                this.playerBarn.addGroup(false),
-                this.playerBarn.addGroup(false),
-            ];
+            for (let i = 0; i < this.teamCount; i++) {
+                this._teamGroups.push(this.playerBarn.addGroup(false));
+            }
         }
 
         for (let i = 0; i < players.length; i++) {
@@ -83,7 +94,7 @@ export class ArenaGame extends Game {
         }
     }
 
-    getArenaTeam(player: Player): 0 | 1 | undefined {
+    getArenaTeam(player: Player): ArenaTeam | undefined {
         const slot = this._slotByPlayer.get(player);
         if (slot === undefined) return undefined;
         return this.arenaPlayers[slot].team;
@@ -99,14 +110,15 @@ export class ArenaGame extends Game {
         this._giveKit(player, arenaPlayer.kit);
     }
 
-    private _getTeamSpawnCenter(team: 0 | 1): Vec2 {
+    private _getTeamSpawnCenter(team: ArenaTeam): Vec2 {
         const center = this.map.center;
         const dist = (this.map.width - 2 * (this.map.shoreInset + this.map.grassInset)) * 0.36;
-        const angle = this._spawnAngle + (team === 0 ? 0 : Math.PI);
+        // teams spread evenly around the center (opposite sides with 2 teams)
+        const angle = this._spawnAngle + (team * Math.PI * 2) / this.teamCount;
         return v2.add(center, v2.mul(v2.create(Math.cos(angle), Math.sin(angle)), dist));
     }
 
-    private _moveToTeamSpawn(player: Player, team: 0 | 1) {
+    private _moveToTeamSpawn(player: Player, team: ArenaTeam) {
         const spawnCenter = this._getTeamSpawnCenter(team);
         const pos = this.map.getRandomSpawnPos(
             () => v2.add(spawnCenter, util.randomPointInCircle(6)),
@@ -203,7 +215,7 @@ export class ArenaGame extends Game {
     override checkGameOver() {
         if (this.over || !this.started) return;
 
-        const aliveTeams = new Set<0 | 1>();
+        const aliveTeams = new Set<ArenaTeam>();
         for (const player of this.playerBarn.livingPlayers) {
             if (player.dead) continue;
             const team = this.getArenaTeam(player);
@@ -213,7 +225,7 @@ export class ArenaGame extends Game {
         if (aliveTeams.size > 1) return;
 
         this.over = true;
-        const winner: 0 | 1 | -1 = aliveTeams.size === 1 ? [...aliveTeams][0] : -1;
+        const winner: ArenaRoundResult = aliveTeams.size === 1 ? [...aliveTeams][0] : -1;
 
         const winnerPlayer = this.playerBarn.livingPlayers.find((p) => {
             return !p.dead && this.getArenaTeam(p) === winner;

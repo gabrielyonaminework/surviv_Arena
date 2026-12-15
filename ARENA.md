@@ -1,4 +1,4 @@
-# Modo Arena (1v1 · 2v2 · 3v3, peer to peer)
+# Modo Arena (1v1 · 2v2 · 3v3 · 1v1v1, peer to peer)
 
 Partidas curtas por rodadas em mapas pequenos. Quem cria a sala hospeda a partida no próprio
 navegador; os outros jogadores conectam direto nele via WebRTC. O servidor só é usado para os
@@ -6,14 +6,21 @@ jogadores se encontrarem (código da sala) e trocarem os dados de conexão.
 
 ## Como jogar
 
-1. No menu principal, clique em **Arena 1v1 · 2v2 · 3v3**.
+1. No menu principal, clique em **Arena 1v1 · 2v2 · 3v3 · 1v1v1**.
 2. Escolha o kit e o modo e clique em **Create room**. Compartilhe o código de 5 letras.
 3. Os amigos clicam em **Arena**, digitam o código e clicam em **Join room**, depois em **Ready**.
-4. Com os dois times completos e todos prontos, o anfitrião clica em **Start match**.
+4. Com todos os times completos e todos prontos, o anfitrião clica em **Start match**.
+
+Modos:
+
+- **1v1, 2v2 e 3v3**: dois times (azul e vermelho).
+- **1v1v1**: free for all com 3 jogadores (azul, vermelho e verde), cada um por si. Vence a rodada
+  quem ficar vivo por último.
 
 Regras:
 
-- Cada time nasce em um lado oposto do mapa (o ângulo muda a cada rodada).
+- Os times nascem espalhados por igual ao redor do centro do mapa: lados opostos com 2 times,
+  a 120° um do outro no 1v1v1 (o ângulo muda a cada rodada).
 - Cada jogador recebe o kit escolhido (armas, colete, capacete, mochila, cura e granadas).
 - A rodada começa quando todos conectam, com 3 segundos de contagem em que ninguém se move.
 - O gás fecha rápido (a rodada dura no máximo ~1:30).

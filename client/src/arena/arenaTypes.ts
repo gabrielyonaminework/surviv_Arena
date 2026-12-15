@@ -3,13 +3,36 @@
  * Kept free of DOM / node imports so the worker can import it too.
  */
 
-export type ArenaMode = "1v1" | "2v2" | "3v3";
+export type ArenaMode = "1v1" | "2v2" | "3v3" | "1v1v1";
 
+export const ArenaModes: ArenaMode[] = ["1v1", "2v2", "3v3", "1v1v1"];
+
+/** Players per team */
 export const ArenaModeTeamSize: Record<ArenaMode, number> = {
     "1v1": 1,
     "2v2": 2,
     "3v3": 3,
+    "1v1v1": 1,
 };
+
+/** Number of teams (sides) in the match */
+export const ArenaModeTeamCount: Record<ArenaMode, number> = {
+    "1v1": 2,
+    "2v2": 2,
+    "3v3": 2,
+    "1v1v1": 3,
+};
+
+/** Max players a room of this mode holds */
+export function arenaModeCapacity(mode: ArenaMode) {
+    return ArenaModeTeamSize[mode] * ArenaModeTeamCount[mode];
+}
+
+/** Team index, 0 = blue, 1 = red, 2 = green */
+export type ArenaTeam = number;
+
+/** Winner of a round: a team index or -1 for a draw */
+export type ArenaRoundResult = ArenaTeam | -1;
 
 /** Rounds a team needs to win to take the match */
 export const ARENA_ROUNDS_TO_WIN = 3;
@@ -82,8 +105,7 @@ export interface ArenaPlayerInfo {
     /** peer id, "host" for the host */
     id: string;
     name: string;
-    /** 0 = team A (blue), 1 = team B (red) */
-    team: 0 | 1;
+    team: ArenaTeam;
     kit: string;
     ready: boolean;
 }
@@ -92,13 +114,14 @@ export interface ArenaLobbyState {
     room: string;
     mode: ArenaMode;
     players: ArenaPlayerInfo[];
-    score: [number, number];
+    /** rounds won, one entry per team */
+    score: number[];
     round: number;
     phase: "lobby" | "playing" | "intermission" | "finished";
     /** winner of the match when phase is finished */
-    winner?: 0 | 1;
+    winner?: ArenaTeam;
     /** winner of the last round */
-    lastRoundWinner?: 0 | 1 | -1;
+    lastRoundWinner?: ArenaRoundResult;
 }
 
 //
@@ -108,7 +131,7 @@ export type ArenaCtlMsg =
     | { t: "hello"; name: string; kit: string }
     | { t: "lobby"; state: ArenaLobbyState; you: string }
     | { t: "setKit"; kit: string }
-    | { t: "setTeam"; team: 0 | 1 }
+    | { t: "setTeam"; team: ArenaTeam }
     | { t: "ready"; ready: boolean }
     | { t: "round"; round: number; joinToken: string; channel: string }
     | { t: "kick"; reason: string };
@@ -119,7 +142,7 @@ export type ArenaCtlMsg =
 export interface ArenaRoundPlayer {
     id: string;
     joinToken: string;
-    team: 0 | 1;
+    team: ArenaTeam;
     kit: string;
 }
 
@@ -133,5 +156,5 @@ export type ToWorkerMsg =
 export type FromWorkerMsg =
     | { t: "send"; connId: number; data: ArrayBuffer }
     | { t: "closeConn"; connId: number; reason?: string }
-    | { t: "roundOver"; round: number; winner: 0 | 1 | -1 }
+    | { t: "roundOver"; round: number; winner: ArenaRoundResult }
     | { t: "error"; message: string };

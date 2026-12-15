@@ -1,5 +1,12 @@
 import { describe, expect, test } from "vitest";
-import { ARENA_ROUND_COUNTDOWN, type ArenaMode, type ArenaRoundPlayer } from "../../client/src/arena/arenaTypes.ts";
+import {
+    ARENA_ROUND_COUNTDOWN,
+    type ArenaMode,
+    ArenaModeTeamCount,
+    ArenaModeTeamSize,
+    type ArenaRoundPlayer,
+    type ArenaRoundResult,
+} from "../../client/src/arena/arenaTypes.ts";
 import { ArenaGame } from "../../client/src/arena/host/arenaGame.ts";
 import { Config } from "../../server/src/config.ts";
 import type { Client } from "../../server/src/game/client.ts";
@@ -15,17 +22,17 @@ Config.logging.debugLogs = false;
 Config.logging.infoLogs = false;
 
 function createArena(mode: ArenaMode, kits: string[] = []) {
-    const size = { "1v1": 1, "2v2": 2, "3v3": 3 }[mode];
+    const size = ArenaModeTeamSize[mode];
     const players: ArenaRoundPlayer[] = [];
-    for (let i = 0; i < size * 2; i++) {
+    for (let i = 0; i < size * ArenaModeTeamCount[mode]; i++) {
         players.push({
             id: `p${i}`,
             joinToken: `token-${i}`,
-            team: i < size ? 0 : 1,
+            team: Math.floor(i / size),
             kit: kits[i] ?? "assault",
         });
     }
-    const results: Array<0 | 1 | -1> = [];
+    const results: ArenaRoundResult[] = [];
     const game = new ArenaGame("arena-test", mode, 1, players, (winner) => results.push(winner));
     return { game, players, results };
 }
@@ -161,5 +168,32 @@ describe("Arena game", () => {
         game.step(0.5);
         expect(game.over).toBe(true);
         expect(results).toEqual([0]);
+    });
+
+    test("Free for all spawns 3 players apart in different groups", () => {
+        const { game, players } = createArena("1v1v1");
+        const joined = joinAll(game, players);
+        expect(joined.length).toBe(3);
+
+        for (let i = 0; i < joined.length; i++) {
+            for (let j = i + 1; j < joined.length; j++) {
+                expect(v2.distance(joined[i].pos, joined[j].pos)).toBeGreaterThan(40);
+                expect(joined[i].teamId).not.toBe(joined[j].teamId);
+            }
+        }
+    });
+
+    test("Free for all round goes on until only one player is left", () => {
+        const { game, players, results } = createArena("1v1v1");
+        const [a, b, c] = joinAll(game, players);
+        game.step(ARENA_ROUND_COUNTDOWN + 0.5);
+        expect(game.started).toBe(true);
+
+        kill(a, c);
+        expect(game.over).toBe(false);
+
+        kill(b, c);
+        expect(game.over).toBe(true);
+        expect(results).toEqual([2]);
     });
 });

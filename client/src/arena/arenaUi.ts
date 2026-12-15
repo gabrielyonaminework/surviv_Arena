@@ -6,8 +6,11 @@ import {
     ArenaKits,
     type ArenaLobbyState,
     type ArenaMode,
+    ArenaModes,
+    ArenaModeTeamCount,
     ArenaModeTeamSize,
     type ArenaPlayerInfo,
+    type ArenaTeam,
 } from "./arenaTypes.ts";
 
 /**
@@ -21,8 +24,8 @@ export interface ArenaAppBridge {
     leaveGame(): void;
 }
 
-const TEAM_NAMES = ["Blue", "Red"] as const;
-const TEAM_COLORS = ["#4a8fe7", "#e74a4a"] as const;
+const TEAM_NAMES = ["Blue", "Red", "Green"] as const;
+const TEAM_COLORS = ["#4a8fe7", "#e74a4a", "#5cc35c"] as const;
 const KIT_KEY = "survev_arena_kit";
 
 const CSS = `
@@ -68,6 +71,27 @@ function esc(text: string) {
 
 function kitName(id: string) {
     return ArenaKits.find((k) => k.id === id)?.name ?? id;
+}
+
+function teamIndexes(state: ArenaLobbyState): ArenaTeam[] {
+    return [...Array(ArenaModeTeamCount[state.mode]).keys()];
+}
+
+function isFreeForAll(state: ArenaLobbyState) {
+    return ArenaModeTeamSize[state.mode] === 1 && ArenaModeTeamCount[state.mode] > 2;
+}
+
+/** "Red team", or the player name on free for all */
+function teamLabel(state: ArenaLobbyState, team: ArenaTeam) {
+    if (isFreeForAll(state)) {
+        const player = state.players.find((p) => p.team === team);
+        if (player) return esc(player.name);
+    }
+    return `${TEAM_NAMES[team]} team`;
+}
+
+function scoreLine(state: ArenaLobbyState) {
+    return state.score.join(" - ");
 }
 
 export class ArenaUi {
@@ -205,10 +229,10 @@ export class ArenaUi {
                 host?.setMode(arg as ArenaMode);
                 break;
             case "team":
-                this.session?.setTeam(Number(arg) as 0 | 1);
+                this.session?.setTeam(Number(arg));
                 break;
             case "move":
-                host?.movePlayer(arg, Number(target.dataset.team) as 0 | 1);
+                host?.movePlayer(arg, Number(target.dataset.team));
                 break;
             case "ready":
                 this.session?.setReady(!this.session.you?.ready);
@@ -278,7 +302,7 @@ export class ArenaUi {
     }
 
     private renderMenu() {
-        const modes = (["1v1", "2v2", "3v3"] as ArenaMode[]).map((m) => {
+        const modes = ArenaModes.map((m) => {
             return `<button class="arena-btn small ${
                 this.createMode === m ? "sel" : ""
             }" data-act="create-mode" data-arg="${m}">${m}</button>`;
@@ -286,7 +310,8 @@ export class ArenaUi {
         return `
         <div class="arena-panel-wrap"><div class="arena-panel">
             <h2>ARENA</h2>
-            <div class="arena-sub">1v1 · 2v2 · 3v3 on small maps. Peer to peer: the room creator hosts the match.</div>
+            <div class="arena-sub">1v1 · 2v2 · 3v3 teams or 1v1v1 free for all on small maps.
+                Peer to peer: the room creator hosts the match.</div>
             ${this.error ? `<div class="arena-error">${esc(this.error)}</div>` : ""}
             <div class="arena-row">${this.renderKitSelect()}</div>
             <div class="arena-row"><span>Mode:</span>${modes}</div>
@@ -306,17 +331,23 @@ export class ArenaUi {
         return `<span>Kit:</span><select id="arena-kit" class="arena-input">${options}</select>`;
     }
 
-    private renderTeam(s: ArenaSession, team: 0 | 1) {
+    private renderTeam(s: ArenaSession, team: ArenaTeam) {
         const state = s.state;
         const size = ArenaModeTeamSize[state.mode];
         const players = state.players.filter((p) => p.team === team);
         const isHost = s instanceof ArenaHostSession;
         const canEdit = state.phase === "lobby";
 
+        // the host can move a player to the next team that has a free slot
+        const teams = teamIndexes(state);
+        const moveTarget = teams
+            .map((_, i) => (team + 1 + i) % teams.length)
+            .find((t) => t !== team && state.players.filter((p) => p.team === t).length < size);
+
         let rows = players.map((p) => {
-            const move = isHost && canEdit && p.id !== s.youId
-                ? `<button class="arena-btn small grey" data-act="move" data-arg="${p.id}" data-team="${
-                    team === 0 ? 1 : 0
+            const move = isHost && canEdit && p.id !== s.youId && moveTarget !== undefined
+                ? `<button class="arena-btn small grey" data-act="move" data-arg="${p.id}" data-team="${moveTarget}" title="Move to ${
+                    TEAM_NAMES[moveTarget]
                 }">⇄</button>`
                 : "";
             const ready = p.id === "host" ? "HOST" : p.ready ? "✔ READY" : "…";
@@ -335,7 +366,9 @@ export class ArenaUi {
             : "";
 
         return `<div class="arena-team" style="border-color:${TEAM_COLORS[team]}">
-            <h3><span style="color:${TEAM_COLORS[team]}">${TEAM_NAMES[team]} · ${state.score[team]}</span>${join}</h3>
+            <h3><span style="color:${TEAM_COLORS[team]}">${TEAM_NAMES[team]} · ${
+            state.score[team] ?? 0
+        }</span>${join}</h3>
             ${rows}
         </div>`;
     }
@@ -350,10 +383,11 @@ export class ArenaUi {
         let actions = "";
 
         if (state.phase === "lobby") {
-            const modes = (["1v1", "2v2", "3v3"] as ArenaMode[]).map((m) => {
+            const modes = ArenaModes.map((m) => {
+                const enabled = isHost && (s as ArenaHostSession).canSetMode(m);
                 return `<button class="arena-btn small ${
                     state.mode === m ? "sel" : ""
-                }" data-act="mode" data-arg="${m}" ${isHost ? "" : "disabled"}>${m}</button>`;
+                }" data-act="mode" data-arg="${m}" ${enabled ? "" : "disabled"}>${m}</button>`;
             }).join("");
             body = `
                 <div class="arena-row"><span>Mode:</span>${modes}</div>
@@ -378,7 +412,7 @@ export class ArenaUi {
         } else if (state.phase === "finished") {
             const w = state.winner ?? 0;
             title = "MATCH OVER";
-            body = `<div class="arena-score" style="color:${TEAM_COLORS[w]}">${TEAM_NAMES[w]} team wins!</div>`;
+            body = `<div class="arena-score" style="color:${TEAM_COLORS[w]}">${teamLabel(state, w)} wins!</div>`;
             actions = isHost
                 ? `<button class="arena-btn green" data-act="lobby">Back to lobby</button>`
                 : `<div class="arena-status">Waiting for the host…</div>`;
@@ -395,7 +429,7 @@ export class ArenaUi {
             ${roomCode}
             ${this.status ? `<div class="arena-status">${esc(this.status)}</div>` : ""}
             ${body}
-            <div class="arena-teams">${this.renderTeam(s, 0)}${this.renderTeam(s, 1)}</div>
+            <div class="arena-teams">${teamIndexes(state).map((team) => this.renderTeam(s, team)).join("")}</div>
             <div class="arena-row">${actions}<button class="arena-btn red" data-act="leave">Leave room</button></div>
         </div></div>`;
     }
@@ -404,34 +438,38 @@ export class ArenaUi {
         const w = state.lastRoundWinner;
         if (w === undefined) return "";
         if (w === -1) return "Draw!";
-        return `<span style="color:${TEAM_COLORS[w]}">${TEAM_NAMES[w]} team</span> won the round`;
+        return `<span style="color:${TEAM_COLORS[w]}">${teamLabel(state, w)}</span> won the round`;
     }
 
     private renderHud(state: ArenaLobbyState, you: ArenaPlayerInfo | undefined, countdown: number) {
-        const hud = `<div class="arena-hud">
-            <span style="color:${TEAM_COLORS[0]}">${state.score[0]}</span>
-            <span class="round">ROUND ${state.round}${
+        const score = (team: ArenaTeam) => {
+            return `<span style="color:${TEAM_COLORS[team]}">${state.score[team] ?? 0}</span>`;
+        };
+        const round = `<span class="round">ROUND ${state.round}${
             you
                 ? ` · <span class="you" style="color:${TEAM_COLORS[you.team]}">${
-                    TEAM_NAMES[you.team].toUpperCase()
+                    isFreeForAll(state) ? "YOU" : TEAM_NAMES[you.team].toUpperCase()
                 }</span>`
                 : ""
-        }</span>
-            <span style="color:${TEAM_COLORS[1]}">${state.score[1]}</span>
-        </div>`;
+        }</span>`;
+        const teams = teamIndexes(state);
+        // 2 teams: blue score · round · red score, free for all: round · every score
+        const hud = `<div class="arena-hud">${
+            teams.length === 2 ? `${score(0)}${round}${score(1)}` : `${round}${teams.map(score).join("")}`
+        }</div>`;
 
         let banner = "";
         if (state.phase === "intermission") {
             banner = `<div class="arena-banner">
                 <div class="big">${this.roundResultText(state)}</div>
-                <div class="small">${state.score[0]} - ${state.score[1]} · next round in ${countdown}s</div>
+                <div class="small">${scoreLine(state)} · next round in ${countdown}s</div>
             </div>`;
         } else if (state.phase === "finished") {
             const w = state.winner ?? 0;
             const won = you?.team === w;
             banner = `<div class="arena-banner">
                 <div class="big" style="color:${TEAM_COLORS[w]}">${won ? "VICTORY" : "DEFEAT"}</div>
-                <div class="small">${TEAM_NAMES[w]} team wins ${state.score[w]} - ${state.score[w === 0 ? 1 : 0]}</div>
+                <div class="small">${teamLabel(state, w)} wins · ${scoreLine(state)}</div>
                 <div class="arena-row"><button class="arena-btn small" data-act="quit-round">Continue</button></div>
             </div>`;
         }

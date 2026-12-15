@@ -7,9 +7,13 @@ import {
     type ArenaCtlMsg,
     type ArenaLobbyState,
     type ArenaMode,
+    arenaModeCapacity,
+    ArenaModeTeamCount,
     ArenaModeTeamSize,
     type ArenaPlayerInfo,
     type ArenaRoundPlayer,
+    type ArenaRoundResult,
+    type ArenaTeam,
     type FromWorkerMsg,
     type ToWorkerMsg,
 } from "./arenaTypes.ts";
@@ -43,6 +47,10 @@ function getIceServers(): RTCIceServer[] {
         // ignore invalid custom servers
     }
     return [{ urls: "stun:stun.l.google.com:19302" }];
+}
+
+function emptyScore(mode: ArenaMode) {
+    return new Array<number>(ArenaModeTeamCount[mode]).fill(0);
 }
 
 function randomToken() {
@@ -168,7 +176,7 @@ export abstract class ArenaSession {
     }
 
     abstract setKit(kit: string): void;
-    abstract setTeam(team: 0 | 1): void;
+    abstract setTeam(team: ArenaTeam): void;
     abstract setReady(ready: boolean): void;
     abstract close(reason?: string): void;
 }
@@ -198,6 +206,7 @@ export class ArenaHostSession extends ArenaSession {
         super(events);
         this.youId = "host";
         this.state.mode = mode;
+        this.state.score = emptyScore(mode);
         this.state.players.push({ id: "host", name, team: 0, kit, ready: true });
 
         this.worker = new Worker(new URL("./host/hostWorker.ts", import.meta.url), {
@@ -296,7 +305,7 @@ export class ArenaHostSession extends ArenaSession {
         switch (msg.t) {
             case "hello": {
                 if (player) return;
-                if (this.state.players.length >= ArenaModeTeamSize[this.state.mode] * 2) {
+                if (this.state.players.length >= arenaModeCapacity(this.state.mode)) {
                     this.sendCtl(peer, { t: "kick", reason: "The room is full" });
                     setTimeout(() => this.removePeer(peer.id), 500);
                     return;
@@ -314,7 +323,10 @@ export class ArenaHostSession extends ArenaSession {
                 if (player) player.kit = msg.kit;
                 break;
             case "setTeam":
-                if (player && this.state.phase === "lobby" && this.teamHasRoom(msg.team)) {
+                if (
+                    player && this.state.phase === "lobby" && this.isValidTeam(msg.team)
+                    && this.teamHasRoom(msg.team)
+                ) {
                     player.team = msg.team;
                     player.ready = false;
                 }
@@ -400,48 +412,75 @@ export class ArenaHostSession extends ArenaSession {
         this.events.onLobby(this.state, this.youId);
     }
 
-    private teamCount(team: 0 | 1) {
+    private get teams(): ArenaTeam[] {
+        return [...Array(ArenaModeTeamCount[this.state.mode]).keys()];
+    }
+
+    private isValidTeam(team: unknown): team is ArenaTeam {
+        return Number.isInteger(team) && (team as number) >= 0 && (team as number) < this.teams.length;
+    }
+
+    private playersInTeam(team: ArenaTeam) {
         return this.state.players.filter((p) => p.team === team).length;
     }
 
-    private teamHasRoom(team: 0 | 1) {
-        return this.teamCount(team) < ArenaModeTeamSize[this.state.mode];
+    private teamHasRoom(team: ArenaTeam) {
+        return this.playersInTeam(team) < ArenaModeTeamSize[this.state.mode];
     }
 
-    private smallestTeam(): 0 | 1 {
-        return this.teamCount(0) <= this.teamCount(1) ? 0 : 1;
+    private smallestTeam(): ArenaTeam {
+        let best = 0;
+        for (const team of this.teams) {
+            if (this.playersInTeam(team) < this.playersInTeam(best)) best = team;
+        }
+        return best;
     }
 
     //
     // Host only actions
     //
 
+    /** false when the room has more players than the mode holds */
+    canSetMode(mode: ArenaMode) {
+        return this.state.players.length <= arenaModeCapacity(mode);
+    }
+
     setMode(mode: ArenaMode) {
-        if (this.state.phase !== "lobby") return;
+        if (this.state.phase !== "lobby" || !this.canSetMode(mode)) return;
         this.state.mode = mode;
-        // move players around if a team got too big
+        this.state.score = emptyScore(mode);
+        // move players out of teams that no longer exist or got too big
         const size = ArenaModeTeamSize[mode];
-        for (const team of [0, 1] as const) {
-            const players = this.state.players.filter((p) => p.team === team);
-            for (let i = size; i < players.length; i++) {
-                const other = team === 0 ? 1 : 0;
-                if (this.teamHasRoom(other)) players[i].team = other;
+        const counts = new Map<ArenaTeam, number>();
+        const homeless: ArenaPlayerInfo[] = [];
+        for (const player of this.state.players) {
+            const count = counts.get(player.team) ?? 0;
+            if (this.isValidTeam(player.team) && count < size) {
+                counts.set(player.team, count + 1);
+            } else {
+                homeless.push(player);
             }
+        }
+        for (const player of homeless) {
+            const team = this.teams.find((t) => (counts.get(t) ?? 0) < size) ?? 0;
+            counts.set(team, (counts.get(team) ?? 0) + 1);
+            player.team = team;
         }
         this.broadcastLobby();
     }
 
-    movePlayer(id: string, team: 0 | 1) {
+    movePlayer(id: string, team: ArenaTeam) {
         const player = this.state.players.find((p) => p.id === id);
         if (!player || this.state.phase !== "lobby" || player.team === team) return;
-        if (!this.teamHasRoom(team)) return;
+        if (!this.isValidTeam(team) || !this.teamHasRoom(team)) return;
         player.team = team;
         this.broadcastLobby();
     }
 
     canStart(): string | true {
         const size = ArenaModeTeamSize[this.state.mode];
-        if (this.teamCount(0) !== size || this.teamCount(1) !== size) {
+        if (this.teams.some((team) => this.playersInTeam(team) !== size)) {
+            if (this.state.mode === "1v1v1") return "Free for all needs 3 players";
             return `Each team needs ${size} player${size > 1 ? "s" : ""}`;
         }
         if (this.state.players.some((p) => !p.ready)) {
@@ -453,7 +492,7 @@ export class ArenaHostSession extends ArenaSession {
     startMatch() {
         if (this.canStart() !== true) return;
         if (this.state.phase !== "lobby" && this.state.phase !== "finished") return;
-        this.state.score = [0, 0];
+        this.state.score = emptyScore(this.state.mode);
         this.state.round = 0;
         this.state.winner = undefined;
         this.state.lastRoundWinner = undefined;
@@ -464,7 +503,7 @@ export class ArenaHostSession extends ArenaSession {
         clearTimeout(this.roundTimeout);
         this.postWorker({ t: "stop" });
         this.state.phase = "lobby";
-        this.state.score = [0, 0];
+        this.state.score = emptyScore(this.state.mode);
         this.state.round = 0;
         this.state.winner = undefined;
         for (const p of this.state.players) {
@@ -474,12 +513,11 @@ export class ArenaHostSession extends ArenaSession {
     }
 
     private startRound() {
-        // a team lost all its players, the other team takes the match
-        for (const team of [0, 1] as const) {
-            if (this.teamCount(team) === 0) {
-                this.finishMatch(team === 0 ? 1 : 0);
-                return;
-            }
+        // players left and only one team is still in the room, it takes the match
+        const teamsLeft = this.teams.filter((team) => this.playersInTeam(team) > 0);
+        if (teamsLeft.length < 2) {
+            this.finishMatch(teamsLeft[0] ?? this.leadingTeam());
+            return;
         }
 
         this.state.round++;
@@ -534,14 +572,14 @@ export class ArenaHostSession extends ArenaSession {
         return conn;
     }
 
-    private onRoundOver(round: number, winner: 0 | 1 | -1) {
+    private onRoundOver(round: number, winner: ArenaRoundResult) {
         if (round !== this.state.round || this.state.phase !== "playing") return;
         if (winner !== -1) this.state.score[winner]++;
         this.state.lastRoundWinner = winner;
 
         const matchWinner = this.state.score.findIndex((s) => s >= ARENA_ROUNDS_TO_WIN);
         if (matchWinner !== -1) {
-            this.finishMatch(matchWinner as 0 | 1);
+            this.finishMatch(matchWinner);
             return;
         }
 
@@ -552,7 +590,12 @@ export class ArenaHostSession extends ArenaSession {
         }, ARENA_ROUND_INTERVAL * 1000);
     }
 
-    private finishMatch(winner: 0 | 1) {
+    private leadingTeam(): ArenaTeam {
+        const best = Math.max(...this.state.score);
+        return Math.max(0, this.state.score.indexOf(best));
+    }
+
+    private finishMatch(winner: ArenaTeam) {
         this.state.phase = "finished";
         this.state.winner = winner;
         this.broadcastLobby();
@@ -569,7 +612,7 @@ export class ArenaHostSession extends ArenaSession {
         this.broadcastLobby();
     }
 
-    setTeam(team: 0 | 1) {
+    setTeam(team: ArenaTeam) {
         this.movePlayer("host", team);
     }
 
@@ -716,7 +759,7 @@ export class ArenaGuestSession extends ArenaSession {
         this.sendCtl({ t: "setKit", kit });
     }
 
-    setTeam(team: 0 | 1) {
+    setTeam(team: ArenaTeam) {
         this.sendCtl({ t: "setTeam", team });
     }
 
