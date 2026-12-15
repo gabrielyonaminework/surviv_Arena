@@ -435,12 +435,14 @@ describe("Arena respawn", () => {
         expect(b.weapons[0].type).toBe("ak47");
 
         const deathPos = v2.copy(b.pos);
+        // the map may have an AK-47 lying around (random loot), only the one dropped counts
+        const onMap = game.lootBarn.loots.filter((l) => l.type === "ak47").length;
         kill(b, a);
         // the kit swapped (key K) while dead
         game.setKit("p1", "cqb");
         const dropped = game.lootBarn.loots.filter((l) => l.type === "ak47");
-        expect(dropped.length).toBe(1);
-        expect(v2.distance(dropped[0].pos, deathPos)).toBeLessThan(10);
+        expect(dropped.length).toBe(onMap + 1);
+        expect(dropped.some((l) => v2.distance(l.pos, deathPos) < 10)).toBe(true);
 
         game.step(DELAY + 1);
         expect(b.dead).toBe(false);
