@@ -20,6 +20,7 @@ Quando as Issues do GitHub forem ligadas, cada item deste arquivo vira uma issue
 - [x] M1: overtime quando o Deathmatch ou o Team Deathmatch termina empatado no tempo (só os empatados, sem renascer, gás fecha em cerca de 60 s, último vivo vence, ver `ARENA.md`), commit 78af7522
 - [x] M2: Gungame gradual (12 armas da mais forte até a faca, 1 abate por arma, morrer para arma branca rebaixa 1 nível, equipamento fixo e sem itens no chão, 2 a 4 jogadores, 8 min com overtime, ver `ARENA.md`), commits d62cc1b7, 11af109e e 7f6ed495
 - [x] M3: Augments 1v1 e Augments 2v2: entre as rodadas cada jogador escolhe 1 de 3 melhorias sorteadas só para ele (intervalo de 15 s, sem escolha sorteia uma das 3), 18 augments no catálogo v1 (12 atributos e 6 efeitos), acumulam até o limite de cada um, zeram na partida nova e os adversários não veem (ver `ARENA.md`, `docs/decisions/0008-augments.md` e `docs/design/augments-effects.md`), commits d79b9846 e f3542f17
+- [x] F3: bots de jogo (jogador sem cliente, navegação A\*, percepção, mira com erro por nível, estados patrulhar/perseguir/atacar/fugir/curar, `BotManager`), **+ bot** por time no lobby; máximo de 8 por sala e os níveis Easy/Normal/Hard são provisórios (ver `ARENA.md` e `docs/decisions/0009-bots.md`), commits 4d67dede, b8889442, 5f9d47ad e 14d44ec7
 - [x] Repo preparado para agentes: `AGENTS.md`, `CONTRIBUTING.md` (fluxo de branches, merge com CI verde e revisão opcional), templates de PR e issue, CI em PR para dev e master, `CODEOWNERS`, `NOTICE.md`, `docs/decisions/` e script das issues, commits 9c410711, 409552df, cc5fade9, 7b3407fd, e999bc96 e 592d4c7a
 - [x] Hospedagem em casa: o IP público é descoberto sozinho (`arenaAutoPublicUrl`) e o link de convite acompanha a troca sem reiniciar a API; a porta 3000 aberta por UPnP é renovada antes de expirar (`arenaUpnp`, desligado por padrão), sem dependência nova (ver `HOSTING.md`, `ARENA.md` e `docs/decisions/0006-home-hosting.md`), commit 87a1e156
 
@@ -60,7 +61,22 @@ IA de jogo. Os bots precisam ser feitos do zero.
 - Critério de pronto: numa sala de arena, o anfitrião adiciona bots num time; eles andam, atiram e
   morrem; o tick com o número alvo de bots fica abaixo do limite definido.
 - Usado por: arena PvE, campanhas, e para completar times em qualquer modo.
-- Em aberto: quantos bots ao mesmo tempo (as campanhas pedem hordas); níveis de dificuldade.
+- Decidido na implementação (nota `docs/decisions/0009-bots.md`, seção "Bots" do `ARENA.md`): o
+  bot é um `Player` com um `BotClient` que descarta as mensagens (o `Player` compartilhado não
+  muda) e joga mandando o mesmo `InputMsg` de um cliente; navegação por grade de ocupação com A\*;
+  percepção só do que um jogador veria; estados `patrol`, `chase`, `attack`, `flee` e `heal`;
+  `BotManager` (`add`, `remove`, `sleep`, `wake`, `count`) como API para o PvE e as campanhas, com
+  revezamento da decisão entre os ticks e bot que só bate (`meleeOnly`). Lobby: **+ bot** por time,
+  **✕** para tirar, seletor de nível; bots contam no time, renascem e aparecem no placar.
+- Medido (motor, 100 tps, orçamento 10 ms): 1 bot 0,06 ms por tick, 5 bots 0,37 ms, 20 bots
+  2,7 ms (a IA são 0,04 ms disso). No navegador (anfitrião, Edge headless): 0,2 a 0,5 ms com 1 a 5
+  bots. Detalhes na nota 0009.
+- Em aberto (decisão do usuário): quantos bots ao mesmo tempo e quais níveis de dificuldade. Valores
+  **provisórios**, fáceis de trocar em `client/src/arena/arenaBots.ts`: no máximo 8 bots por sala e
+  três níveis (Easy, Normal, Hard), padrão Normal.
+- Fica para o M4 e o M5: vida máxima e multiplicadores de dano e de velocidade por bot (pedem campos
+  no `Player`), bots em um time além de `teamCount` sem lotar o grupo, granadas, reanimar
+  companheiros e medir o kB/s por convidado com bots à vista.
 
 ### F4. Mapas desenhados e mapas por modo
 
