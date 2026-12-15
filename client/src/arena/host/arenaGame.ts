@@ -8,6 +8,7 @@ import { util } from "../../../../shared/utils/util.ts";
 import { v2, type Vec2 } from "../../../../shared/utils/v2.ts";
 import type { ArenaOvertime, ArenaRoundView, ArenaRules } from "../arenaRules.ts";
 import { ARENA_ROUND_COUNTDOWN, type ArenaRoundPlayer, type ArenaRoundResult, type ArenaTeam } from "../arenaTypes.ts";
+import { updateAugments } from "../augmentEffects.ts";
 
 /** Teams of 1 are every player for itself, and the map grows with the team size */
 function teamModeOf(teamSize: number) {
@@ -396,6 +397,7 @@ export class ArenaGame extends Game {
         } finally {
             this._updating = false;
         }
+        updateAugments(this);
         this._updateRespawns();
         this._updateWatchers();
 

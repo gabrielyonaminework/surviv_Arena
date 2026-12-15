@@ -22,6 +22,8 @@ import {
     type ArenaTeam,
     getArenaKit,
 } from "./arenaTypes.ts";
+import { applyAugments } from "./augmentEffects.ts";
+import { AUGMENT_INTERMISSION } from "./augments.ts";
 
 type InventoryItem = Parameters<Player["invManager"]["set"]>[0];
 
@@ -119,6 +121,10 @@ export interface ArenaRules {
     levels?: ArenaLevels;
     /** true: nothing is dropped by the dead and nothing is picked up or dropped (see `Game.allowsLoot`) */
     noLoot?: boolean;
+    /** the players choose an augment between rounds (see `augments.ts`) */
+    augments?: boolean;
+    /** seconds between a round and the next one, `ARENA_ROUND_INTERVAL` when undefined */
+    intermission?: number;
     /** what happens when `victory` answers with an overtime. undefined: the mode has none */
     overtime?: ArenaOvertime;
     /**
@@ -273,6 +279,12 @@ export function giveArenaKit(player: Player, arenaPlayer: ArenaRoundPlayer) {
     player.setDirty();
 }
 
+/** The kit plus the augments the player picked so far, for the modes with augments */
+export function giveAugmentKit(player: Player, arenaPlayer: ArenaRoundPlayer) {
+    giveArenaKit(player, arenaPlayer);
+    applyAugments(player, arenaPlayer.augments ?? []);
+}
+
 /** The round ends when one team (or nobody, a draw) is left alive */
 export function eliminationVictory(round: ArenaRoundView): ArenaRoundResult | undefined {
     if (round.aliveTeams.length > 1) return undefined;
@@ -333,6 +345,11 @@ function classicRules(mode: ArenaMode): ArenaRules {
     };
 }
 
+/** Same as the classic mode, plus 1 of 3 augments between the rounds (and a longer interval for it) */
+function augmentRules(mode: ArenaMode): ArenaRules {
+    return { ...classicRules(mode), loadout: giveAugmentKit, augments: true, intermission: AUGMENT_INTERMISSION };
+}
+
 /** Deathmatch and Team Deathmatch: a single round, respawn, no gas, the kills decide, a tie goes to overtime */
 function deathmatchRules(mode: ArenaMode): ArenaRules {
     return {
@@ -383,6 +400,9 @@ export const ArenaModeRules: Record<ArenaMode, ArenaRules> = {
     "tdm": deathmatchRules("tdm"),
     // free for all with respawn where every kill swaps the weapon, the knife kill wins
     "gungame": gungameRules(),
+    // the classic 1v1 and 2v2 with an augment to choose between the rounds
+    "aug1v1": augmentRules("aug1v1"),
+    "aug2v2": augmentRules("aug2v2"),
 };
 
 export function getArenaRules(mode: ArenaMode): ArenaRules {

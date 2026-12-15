@@ -17,6 +17,7 @@ import {
     type ArenaScoreboard,
     type ArenaTeam,
 } from "./arenaTypes.ts";
+import { getAugment } from "./augments.ts";
 
 /**
  * What the arena needs from the main Application
@@ -81,6 +82,18 @@ const CSS = `
 #arena-root .arena-kitbar .arena-btn.small { font-size: 13px; padding: 4px 10px; opacity: 0.85; }
 #arena-root .arena-kitlist { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; background: rgba(0,0,0,0.7); border-radius: 5px; padding: 6px; }
 #arena-root .arena-kitlist .arena-btn.small { opacity: 1; text-align: left; }
+#arena-root .arena-augpick { background: rgba(0,0,0,0.78); border-radius: 6px; padding: 12px 16px; text-align: center; pointer-events: auto; margin: 10px 0; }
+#arena-root .arena-augpick.float { position: absolute; top: 20%; left: 50%; transform: translateX(-50%); width: min(620px, 94vw); box-sizing: border-box; }
+#arena-root .arena-augpick h3 { margin: 0 0 8px; font-size: 20px; color: #ffd54a; }
+#arena-root .arena-augcards { display: flex; gap: 8px; }
+#arena-root .arena-augcard { flex: 1 1 0; min-width: 0; box-sizing: border-box; cursor: pointer; border: 2px solid #555; border-radius: 6px; background: rgba(255,255,255,0.08); color: #fff; padding: 8px 6px; font-family: inherit; }
+#arena-root .arena-augcard:hover { border-color: #ffd54a; background: rgba(255,255,255,0.15); }
+#arena-root .arena-augcard .aug-name { font-size: 17px; font-weight: bold; }
+#arena-root .arena-augcard .aug-kind { color: #aaa; font-size: 12px; text-transform: uppercase; }
+#arena-root .arena-augcard .aug-desc { font-size: 14px; color: #ddd; margin-top: 4px; }
+#arena-root .arena-augcard .aug-have { font-size: 12px; color: #8fd18f; margin-top: 4px; }
+#arena-root .arena-augs { font-size: 13px; color: #ffd54a; margin: 6px 0; text-align: center; }
+#arena-root .arena-augs.hud { position: absolute; top: 104px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.45); border-radius: 4px; padding: 2px 10px; white-space: nowrap; pointer-events: auto; }
 #arena-root .arena-next-kit { color: #ffd54a; font-size: 13px; margin-top: 4px; }
 #arena-root .arena-banner { position: absolute; bottom: 20%; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.65); border-radius: 6px; padding: 14px 26px; text-align: center; pointer-events: auto; }
 #arena-root .arena-banner .big { font-size: 34px; font-weight: bold; }
@@ -286,6 +299,7 @@ export class ArenaUi {
                 this.render();
             },
             onScore: () => this.render(),
+            onAugments: () => this.render(),
             onStartRound: (createConnection: () => Connection, joinToken: string) => {
                 this.app.startRound(createConnection, joinToken);
                 this.render(true);
@@ -387,6 +401,9 @@ export class ArenaUi {
             case "kit-picker":
                 this.kitPickerOpen = !this.kitPickerOpen;
                 break;
+            case "pick-augment":
+                this.session?.pickAugment(arg);
+                break;
             case "pick-kit":
                 this.pickKit(arg);
                 this.kitPickerOpen = false;
@@ -442,8 +459,9 @@ export class ArenaUi {
     render(force = false) {
         const inGame = this.app.isInGame();
         const s = this.session;
+        const interval = s ? getArenaRules(s.state.mode).intermission ?? ARENA_ROUND_INTERVAL : ARENA_ROUND_INTERVAL;
         const countdown = this.intermissionStart
-            ? Math.max(0, Math.ceil(ARENA_ROUND_INTERVAL - (performance.now() - this.intermissionStart) / 1000))
+            ? Math.max(0, Math.ceil(interval - (performance.now() - this.intermissionStart) / 1000))
             : 0;
         const key = JSON.stringify([
             inGame,
@@ -458,6 +476,7 @@ export class ArenaUi {
             s ? { ...s.state, net: undefined, hostPerf: undefined } : undefined,
             s?.youId,
             s?.scoreboard,
+            s?.augments,
             // the public url arrives with site_info, which may load after the room is created
             this.inviteLink(),
         ]);
@@ -713,6 +732,7 @@ export class ArenaUi {
             ${roomCode}
             ${this.status ? `<div class="arena-status">${esc(this.status)}</div>` : ""}
             ${body}
+            ${this.renderAugments(s, countdown, false)}
             <div class="arena-teams">${teamIndexes(state).map((team) => this.renderTeam(s, team)).join("")}</div>
             ${this.renderSpectators(s)}
             <div class="arena-row">${actions}<button class="arena-btn red" data-act="leave">Leave room</button></div>
@@ -747,6 +767,40 @@ export class ArenaUi {
         if (w === undefined) return "";
         if (w === -1) return "Draw!";
         return `<span style="color:${TEAM_COLORS[w]}">${teamLabel(state, w)}</span> won the round`;
+    }
+
+    /**
+     * The augments of this player only: the choice between the rounds (1 of 3 cards) and the list
+     * of what it has. Both come from `session.augments`, which the host fills for this player alone.
+     */
+    private renderAugments(s: ArenaSession, countdown: number, float: boolean) {
+        if (!getArenaRules(s.state.mode).augments || !s.you) return "";
+        const { picked, offer } = s.augments;
+
+        const counts = new Map<string, number>();
+        for (const id of picked) counts.set(id, (counts.get(id) ?? 0) + 1);
+        const list = counts.size > 0
+            ? `<div class="arena-augs ${float ? "hud" : ""}">Augments: ${
+                [...counts].map(([id, n]) => `${esc(getAugment(id)?.name ?? id)}${n > 1 ? ` x${n}` : ""}`).join(" · ")
+            }</div>`
+            : "";
+
+        if (s.state.phase !== "intermission" || !offer) return list;
+        const cards = offer.map((id) => {
+            const def = getAugment(id);
+            if (!def) return "";
+            const have = counts.get(id) ?? 0;
+            return `<button class="arena-augcard" data-act="pick-augment" data-arg="${esc(id)}">
+                <div class="aug-kind">${def.kind}</div>
+                <div class="aug-name">${esc(def.name)}</div>
+                <div class="aug-desc">${esc(def.desc)}</div>
+                ${have > 0 ? `<div class="aug-have">You have ${have} / ${def.max}</div>` : ""}
+            </button>`;
+        }).join("");
+        return `<div class="arena-augpick ${float ? "float" : ""}">
+            <h3>Choose an augment · ${countdown}s</h3>
+            <div class="arena-augcards">${cards}</div>
+        </div>${list}`;
     }
 
     private renderHud(
@@ -792,7 +846,9 @@ export class ArenaUi {
         // 2 teams: blue score · round · red score, free for all: round · every score
         const hud = `<div class="arena-hud">${
             teams.length === 2 ? `${score(teams[0])}${round}${score(teams[1])}` : `${round}${teams.map(score).join("")}`
-        }</div><div class="arena-net" data-net="hud"></div>${this.renderKitBar(you)}`;
+        }</div><div class="arena-net" data-net="hud"></div>${this.renderKitBar(you)}${
+            this.session ? this.renderAugments(this.session, countdown, true) : ""
+        }`;
 
         let banner = "";
         if (state.phase === "intermission") {
