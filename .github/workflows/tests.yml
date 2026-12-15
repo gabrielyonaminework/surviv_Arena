@@ -2,39 +2,34 @@ name: Tests
 
 on:
   push:
-    branches:
-      - master
-    paths: &paths
-      - "tests/**"
-      - "server/**"
-      - "shared/**"
-      - "*.json"
-      - "pnpm-lock.yaml"
-      - ".github/workflows/tests.yml"
-
+    branches: [master, dev]
   pull_request:
-    paths: *paths
+    branches: [master, dev]
+
 jobs:
   tests:
     name: Tests
     runs-on: ubuntu-latest
-    concurrency: ci-tests-${{ github.ref }}
+    concurrency:
+      group: ci-tests-${{ github.ref }}
+      cancel-in-progress: true
 
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
       - name: Setup Node
         uses: actions/setup-node@v7
         with:
           node-version: "22"
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+          cache: pnpm
 
       - name: Install Packages
         run: pnpm install --filter tests --filter shared --filter server
 
       - name: Run Tests
-        run: pnpm run test
+        run: pnpm run test --run
         working-directory: ./tests
