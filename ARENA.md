@@ -444,6 +444,15 @@ layout: [
 |---|---|---|---|---|
 | `arena` | 112 (140 no 3v3) | todos | não | não |
 | `rua_sem_saida` (Rua Sem Saída, inspirada em Nuketown, Call of Duty) | 150x130 | Deathmatch, Team Deathmatch, Gungame | porões das 2 mansões e 2 bunkers `bunker_structure_03` (uma escada para baixo em cada) | nenhum nesta leva (decisão 0010: só os que o jogo já tem) |
+| `patio_quadrado` (Pátio Quadrado, inspirado em Shipment, Call of Duty) | 100x100 | 1v1, 2v2, 1v1v1, Deathmatch, Gungame | não (de propósito) | não |
+
+O Pátio Quadrado tem simetria de um quarto de volta (a planta é um lado escrito uma vez e girado 4 vezes,
+mais uma caixa no centro), nada sorteado, 4 cantos de nascimento com 2 pontos cada (os times de 2 usam os
+2 pontos do seu canto). Team Deathmatch, 3v3 e os Augments seguem só com o `arena`.
+
+Os mapas novos usam praia de 12 e borda de grama de 12 (a mesma área jogável do `arena`): com 18 e 6 o
+contorno da grama sai do contorno da praia em quase toda semente e o cliente desenha a ilha toda como areia
+(o teste `The grass stays inside the beach` confere 200 sementes por mapa).
 
 Para rever um mapa sem rodar o jogo: `pnpm exec tsx scripts/arena-map-svg.ts [<id>] [--free]` escreve a
 planta em `docs/maps/<id>.svg` (chão e subterrâneo, grade de 10 unidades a partir do centro, pontos de

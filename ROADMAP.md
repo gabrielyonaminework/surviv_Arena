@@ -21,6 +21,7 @@ Quando as Issues do GitHub forem ligadas, cada item deste arquivo vira uma issue
 - [x] M2: Gungame gradual (12 armas da mais forte até a faca, 1 abate por arma, morrer para arma branca rebaixa 1 nível, equipamento fixo e sem itens no chão, 2 a 4 jogadores, 8 min com overtime, ver `ARENA.md`), commits d62cc1b7, 11af109e e 7f6ed495
 - [x] M3: Augments 1v1 e Augments 2v2: entre as rodadas cada jogador escolhe 1 de 3 melhorias sorteadas só para ele (intervalo de 15 s, sem escolha sorteia uma das 3), 18 augments no catálogo v1 (12 atributos e 6 efeitos), acumulam até o limite de cada um, zeram na partida nova e os adversários não veem (ver `ARENA.md`, `docs/decisions/0008-augments.md` e `docs/design/augments-effects.md`), commits d79b9846 e f3542f17
 - [x] F3: bots de jogo (jogador sem cliente, navegação A\*, percepção, mira com erro por nível, estados patrulhar/perseguir/atacar/fugir/curar, `BotManager`), **+ bot** por time no lobby; máximo de 8 por sala e os níveis Easy/Normal/Hard são provisórios (ver `ARENA.md` e `docs/decisions/0009-bots.md`), commits 4d67dede, b8889442, 5f9d47ad e 14d44ec7
+- [x] F4: mapas feitos à mão e mapa por modo: `mapGen.layout` no `MapDef`, nascimento e renascimento por lista de pontos (`ArenaMaps`), `ArenaRules.maps` no lugar de `mapName`, escolha do anfitrião no lobby (os convidados veem o mapa), teste por mapa, planta em SVG e rota `?arenaMap=<id>`; mapas **Rua Sem Saída** (Deathmatch, Team Deathmatch e Gungame) e **Pátio Quadrado** (1v1, 2v2, 1v1v1, Deathmatch e Gungame). Mapa não quadrado funciona. Praia de 12 e grama de 12 nos mapas novos (com 18 e 6 o cliente desenhava a ilha toda como areia). Ver `ARENA.md` e `docs/decisions/0010-hand-made-maps.md`, commits 2681ee62 e bbeba1aa
 - [x] Repo preparado para agentes: `AGENTS.md`, `CONTRIBUTING.md` (fluxo de branches, merge com CI verde e revisão opcional), templates de PR e issue, CI em PR para dev e master, `CODEOWNERS`, `NOTICE.md`, `docs/decisions/` e script das issues, commits 9c410711, 409552df, cc5fade9, 7b3407fd, e999bc96 e 592d4c7a
 - [x] Hospedagem em casa: o IP público é descoberto sozinho (`arenaAutoPublicUrl`) e o link de convite acompanha a troca sem reiniciar a API; a porta 3000 aberta por UPnP é renovada antes de expirar (`arenaUpnp`, desligado por padrão), sem dependência nova (ver `HOSTING.md`, `ARENA.md` e `docs/decisions/0006-home-hosting.md`), commit 87a1e156
 
@@ -110,7 +111,9 @@ alguns inspirados em mapas famosos (por exemplo um mapa no estilo do Nuketown, d
   (`tests/src/arenaMaps.test.ts`), planta em SVG (`scripts/arena-map-svg.ts`, `docs/maps/`), rota de
   desenvolvimento `?arenaMap=<id>&bots=N` e o mapa **Rua Sem Saída** (150x130, duas mansões frente a frente).
   Medido no Edge headless com anfitrião, convidado e 2 bots: tick médio 0,33 ms. Mapa não quadrado funciona.
-- Falta (PR 2): o mapa **Pátio Quadrado** nos modos da tabela de classificação. `[x]` só quando os dois entrarem.
+- Feito (PR 2, Pátio Quadrado): 100x100 jogáveis, rotação de 90 graus (o teste confere), 100% fixo (sem enchimento), sem
+  subterrâneo nem segredo, 4 cantos de nascimento com 2 pontos cada. Liberado no 1v1, 2v2, 1v1v1, Deathmatch e
+  Gungame; Team Deathmatch, 3v3 e Augments seguem só com `arena`. Medido: tick médio 0,17 ms.
 - Fica para depois: Silo Zero, Estação Norte e Duas Vias, sorteio ("aleatório") e votação do mapa, peças novas
   de segredo e bots no subterrâneo.
 
@@ -230,11 +233,9 @@ jogador montar e guardar os seus próprios conjuntos e escolher qual usar na sal
 
 ## Ordem sugerida
 
-Já feitos: Q1, F2, F1, M1, M2, M3 e F3 (ver "Feito"). O que falta, nesta ordem:
+Já feitos: Q1, F2, F1, M1, M2, M3, F3 e F4 (ver "Feito"). O que falta, nesta ordem:
 
 1. M4, arena PvE: o menor modo com bots, e o F3 já está pronto.
-2. F4, mapas desenhados: antes do M5, porque a campanha usa o formato de mapa fixo (proposta: o F4 escreve
-   o `mapGen.layout`, que o M5 reaproveita, já escrito). O desenho está em `docs/design/f4-maps.md` (aprovado, nota 0010). O F4 não depende do
-   M4 e os dois podem trocar de lugar.
-3. M5, campanhas: por último, depende de tudo (inclusive do F4) e precisa de desenho próprio.
-4. Q2, loadouts personalizados: depois, quando os modos e os mapas estiverem estáveis.
+2. M5, campanhas: por último, depende de tudo e precisa de desenho próprio. Já pode usar o `mapGen.layout`
+   do F4 (opção B de `docs/design/m5-campaigns.md`).
+3. Q2, loadouts personalizados: depois, quando os modos e os mapas estiverem estáveis.

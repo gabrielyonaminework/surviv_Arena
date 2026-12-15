@@ -279,7 +279,8 @@ describe("Arena rules", () => {
             expect(rules.victory).toBe(eliminationVictory);
             expect(rules.loadout).toBe(giveArenaKit);
             expect(rules.respawn).toEqual({ type: "none" });
-            expect(rules.maps).toEqual(["arena"]);
+            // the arena stays the default, only the Patio Quadrado is offered besides it (not in the 3v3)
+            expect(rules.maps).toEqual(mode === "3v3" ? ["arena"] : ["arena", "patio_quadrado"]);
             expect(rules.gas).toBe(true);
             expect(rules.roundsToWin).toBe(3);
         }
