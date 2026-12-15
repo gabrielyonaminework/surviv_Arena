@@ -1,0 +1,40 @@
+# Serves the production build (client/dist) and proxies the API server, Windows or Linux.
+#
+#   pnpm build
+#   pnpm -C server start:api        (and start:game for the regular game modes)
+#   caddy run --config Caddyfile     (from the repository root)
+#
+# Env vars (optional):
+#   SURVEV_WEB_PORT  port players connect to (default 3000)
+#   SURVEV_WEB_BIND  bind address (default 0.0.0.0, use 127.0.0.1 for local only)
+#   SURVEV_API_ADDR  API server address (default 127.0.0.1:8000, match apiServer in survev-config.hjson)
+#
+# survev-config.hjson needs `apiServer: { proxyIPHeader: "X-Real-IP" }`, otherwise every
+# player shows up as 127.0.0.1 and the per IP rate limits of /arena_signal kick in.
+# /private (game server <-> API) is intentionally not proxied.
+{
+	admin off
+	auto_https off
+}
+
+http://:{$SURVEV_WEB_PORT:3000} {
+	bind {$SURVEV_WEB_BIND:0.0.0.0}
+	encode zstd gzip
+
+	@api path /api /api/* /team_v2 /team_v2/* /arena_signal
+	handle @api {
+		reverse_proxy {$SURVEV_API_ADDR:127.0.0.1:8000} {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	handle {
+		root * client/dist
+		# vite puts content hashed files in /assets, they never change
+		@hashed path /assets/*
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		@html path / *.html /stats /stats/
+		header @html Cache-Control "no-cache"
+		file_server
+	}
+}
