@@ -57,6 +57,13 @@ class WorkerSocket extends ClientSocket<Client> {
 let game: ArenaGame | undefined;
 const sockets = new Map<number, WorkerSocket>();
 
+/** Kills and time of the round, for the modes that score by kills */
+function postScore() {
+    if (!game || game.rules.killsToWin === undefined) return;
+    const { kills, elapsed } = game.roundView();
+    post({ t: "score", score: { round: game.round, kills, elapsed: Math.floor(elapsed) } });
+}
+
 function stopGame() {
     if (!game) return;
     game.stop();
@@ -77,6 +84,8 @@ self.onmessage = (e: MessageEvent<ToWorkerMsg>) => {
                     round,
                     msg.players,
                     (winner) => {
+                        // the final score goes out before the result
+                        postScore();
                         post({ t: "roundOver", round, winner });
                     },
                 );
@@ -125,6 +134,7 @@ self.onmessage = (e: MessageEvent<ToWorkerMsg>) => {
 //
 // Loop performance, reported to the main thread so the host can see if it's overloaded
 //
+const SCORE_INTERVAL_MS = 500;
 const PERF_WINDOW_MS = 2000;
 let perfTicks = 0;
 let perfTotalMs = 0;
@@ -155,6 +165,8 @@ setInterval(() => {
     const g = game;
     if (g) measure(() => g.netSync());
 }, 1000 / Config.netSyncTps);
+
+setInterval(postScore, SCORE_INTERVAL_MS);
 
 setInterval(() => {
     const now = performance.now();

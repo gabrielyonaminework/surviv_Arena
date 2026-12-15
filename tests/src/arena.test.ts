@@ -1,10 +1,18 @@
 import { describe, expect, test } from "vitest";
-import { type ArenaRules, eliminationVictory, getArenaRules, giveArenaKit } from "../../client/src/arena/arenaRules.ts";
+import {
+    type ArenaRules,
+    DEATHMATCH_TIME_LIMIT,
+    eliminationVictory,
+    getArenaRules,
+    giveArenaKit,
+    killsVictory,
+} from "../../client/src/arena/arenaRules.ts";
 import {
     ARENA_ROUND_COUNTDOWN,
     type ArenaMode,
     type ArenaRoundPlayer,
     type ArenaRoundResult,
+    arenaStartProblem,
 } from "../../client/src/arena/arenaTypes.ts";
 import { ArenaGame } from "../../client/src/arena/host/arenaGame.ts";
 import { Config } from "../../server/src/config.ts";
@@ -553,4 +561,278 @@ describe("Arena respawn", () => {
         expect(b1.group!.livingPlayers).toContain(b1);
         expect(b1.group!.allDeadOrDisconnected).toBe(false);
     });
+});
+
+describe("Deathmatch modes", () => {
+    const { respawn, spawnProtection } = getArenaRules("dm");
+    const DELAY = respawn.type === "timed" ? respawn.delay : 0;
+    /** time for a victim to come back and lose the protection of the spawn */
+    const BACK = DELAY + spawnProtection + 0.3;
+
+    /** kills (through the downed state if the player has living teammates) and waits for the return */
+    function slay(victim: Player, killer: Player) {
+        for (let i = 0; i < 200 && !victim.dead; i++) {
+            victim.damage({
+                amount: 999,
+                damageType: GameConfig.DamageType.Player,
+                dir: v2.randomUnit(),
+                source: killer,
+            });
+            victim.game.step(0.1);
+        }
+        expect(victim.dead).toBe(true);
+        victim.game.step(BACK);
+    }
+
+    function start(mode: "dm" | "tdm") {
+        const arena = createArena(mode);
+        const joined = joinAll(arena.game, arena.players);
+        arena.game.step(ARENA_ROUND_COUNTDOWN + 0.1);
+        expect(arena.game.started).toBe(true);
+        return { ...arena, joined };
+    }
+
+    test("Both modes are declared with the decided rules", () => {
+        for (const mode of ["dm", "tdm"] as const) {
+            const rules = getArenaRules(mode);
+            expect(rules.gas).toBe(false);
+            expect(rules.roundsToWin).toBe(1);
+            expect(rules.respawn).toEqual({ type: "timed", delay: 3 });
+            expect(rules.spawnProtection).toBe(2);
+            expect(rules.killsToWin).toBe(15);
+            expect(rules.timeLimit).toBe(8 * 60);
+            expect(rules.loadout).toBe(giveArenaKit);
+        }
+        // free for all: every player is a team, up to 4 players
+        expect(getArenaRules("dm").teamSize).toBe(1);
+        expect(getArenaRules("dm").teamCount).toBe(4);
+        // two teams of up to 3
+        expect(getArenaRules("tdm").teamSize).toBe(3);
+        expect(getArenaRules("tdm").teamCount).toBe(2);
+        // the other modes have no protection and no kill score
+        for (const mode of ["1v1", "2v2", "3v3", "1v1v1"] as const) {
+            expect(getArenaRules(mode).spawnProtection).toBe(0);
+            expect(getArenaRules(mode).killsToWin).toBeUndefined();
+            expect(getArenaRules(mode).timeLimit).toBeUndefined();
+        }
+    });
+
+    test("The lobby accepts 2 to 4 players on Deathmatch and equal teams of 2 or 3 on Team Deathmatch", () => {
+        expect(arenaStartProblem("dm", [1, 0, 0, 0])).toBeDefined();
+        expect(arenaStartProblem("dm", [1, 1, 0, 0])).toBeUndefined();
+        expect(arenaStartProblem("dm", [1, 0, 1, 1])).toBeUndefined();
+        expect(arenaStartProblem("dm", [1, 1, 1, 1])).toBeUndefined();
+        expect(arenaStartProblem("tdm", [1, 1])).toBeDefined();
+        expect(arenaStartProblem("tdm", [2, 1])).toBeDefined();
+        expect(arenaStartProblem("tdm", [2, 2])).toBeUndefined();
+        expect(arenaStartProblem("tdm", [3, 3])).toBeUndefined();
+        // the classic modes still need full teams
+        expect(arenaStartProblem("2v2", [2, 2])).toBeUndefined();
+        expect(arenaStartProblem("2v2", [2, 1])).toBe("Each team needs 2 players");
+        expect(arenaStartProblem("1v1v1", [1, 1, 0])).toBe("Free for all needs 3 players");
+    });
+
+    test("Kills victory: the goal, the time, the leader and the tie", () => {
+        const rule = killsVictory(15, 480);
+        expect(rule({ aliveTeams: [], kills: [14, 3], elapsed: 100 })).toBeUndefined();
+        expect(rule({ aliveTeams: [], kills: [3, 15], elapsed: 100 })).toBe(1);
+        // time is up: most kills wins
+        expect(rule({ aliveTeams: [], kills: [4, 6, 2], elapsed: 480 })).toBe(1);
+        expect(rule({ aliveTeams: [], kills: [0, 0], elapsed: 479 })).toBeUndefined();
+        // a tie at the top is a draw, also at 0 - 0
+        expect(rule({ aliveTeams: [], kills: [5, 5, 2], elapsed: 480 })).toBe(-1);
+        expect(rule({ aliveTeams: [], kills: [0, 0], elapsed: 480 })).toBe(-1);
+    });
+
+    test("Deathmatch: the first player to 15 kills wins, dying and coming back on the way", () => {
+        const { game, results, joined } = start("dm");
+        const [a, b, c] = joined;
+
+        for (let i = 0; i < 14; i++) slay(i % 2 ? b : c, a);
+        expect(a.kills).toBe(14);
+        expect(game.over).toBe(false);
+        // the leader dies once, its kills stay
+        slay(a, b);
+        expect(a.kills).toBe(14);
+        expect(game.over).toBe(false);
+
+        slay(c, a);
+        expect(a.kills).toBe(15);
+        expect(game.over).toBe(true);
+        expect(results).toEqual([0]);
+        expect(game.gas.mode).toBe(GasMode.Inactive);
+    });
+
+    test("Team Deathmatch: the kills of the team add up", () => {
+        const { game, results, joined } = start("tdm");
+        const [a1, a2, , b1, b2, b3] = joined;
+
+        for (let i = 0; i < 8; i++) slay([b1, b2, b3][i % 3], a1);
+        // the other team scores too
+        slay(a1, b1);
+        for (let i = 0; i < 6; i++) slay([b1, b2, b3][i % 3], a2);
+        expect(a1.kills + a2.kills).toBe(14);
+        expect(game.over).toBe(false);
+
+        slay(b1, a2);
+        expect(a1.kills + a2.kills).toBe(15);
+        expect(a1.kills).toBeLessThan(15);
+        expect(game.over).toBe(true);
+        expect(results).toEqual([0]);
+    });
+
+    test("Kills against the own team do not count and teammates cannot hurt each other", () => {
+        const { game, joined } = start("tdm");
+        const [a1, a2] = joined;
+        game.step(spawnProtection + 0.1);
+
+        a1.damage({
+            amount: 999,
+            damageType: GameConfig.DamageType.Player,
+            dir: v2.randomUnit(),
+            source: a2,
+        });
+        expect(a1.health).toBe(GameConfig.player.health);
+        expect(a1.dead).toBe(false);
+        expect(a2.kills).toBe(0);
+
+        // a self kill is not a kill either
+        a1.damage({
+            amount: 999,
+            damageType: GameConfig.DamageType.Player,
+            dir: v2.randomUnit(),
+            source: a1,
+        });
+        game.step(0.2);
+        expect(a1.kills).toBe(0);
+        expect(game.roundView().kills).toEqual([0, 0]);
+    });
+
+    test("When the time is up the player with more kills wins", () => {
+        const { game, results, joined } = start("dm");
+        const [a, b] = joined;
+
+        slay(b, a);
+        slay(b, a);
+        slay(a, b);
+        game.step(DEATHMATCH_TIME_LIMIT - game.startedTime - 1);
+        expect(game.over).toBe(false);
+        game.step(2);
+        expect(game.over).toBe(true);
+        expect(results).toEqual([0]);
+    });
+
+    test("When the time is up the team with more kills wins", () => {
+        const { game, results, joined } = start("tdm");
+        const [a1, , , b1, b2] = joined;
+
+        slay(a1, b1);
+        slay(a1, b2);
+        slay(b1, a1);
+        game.step(DEATHMATCH_TIME_LIMIT - game.startedTime + 1);
+        expect(game.over).toBe(true);
+        expect(results).toEqual([1]);
+    });
+
+    test("A tie when the time is up is a draw", () => {
+        const empty = start("dm");
+        empty.game.step(DEATHMATCH_TIME_LIMIT - empty.game.startedTime + 1);
+        expect(empty.results).toEqual([-1]);
+
+        const { game, results, joined } = start("dm");
+        const [a, b] = joined;
+        slay(b, a);
+        slay(a, b);
+        game.step(DEATHMATCH_TIME_LIMIT - game.startedTime + 1);
+        expect(game.over).toBe(true);
+        expect(results).toEqual([-1]);
+    });
+
+    test("The round is not asked to end by time before the limit", () => {
+        const { game, results } = start("dm");
+        game.step(DEATHMATCH_TIME_LIMIT - 20);
+        expect(game.over).toBe(false);
+        expect(results).toEqual([]);
+    });
+
+    test("Players take no damage for 2 seconds when the round starts", () => {
+        const { game, joined } = start("dm");
+        const [a, b] = joined;
+
+        hitFor(b, a, 30);
+        expect(b.health).toBe(GameConfig.player.health);
+        // the protection is shown with the blue effect of the client
+        expect(b.lastStandEffect).toBe(true);
+
+        game.step(1.5);
+        hitFor(b, a, 30);
+        expect(b.health).toBe(GameConfig.player.health);
+
+        game.step(0.7);
+        expect(b.lastStandEffect).toBe(false);
+        hitFor(b, a, 30);
+        expect(b.health).toBeLessThan(GameConfig.player.health);
+    });
+
+    test("The countdown does not use the protection of the start", () => {
+        const { game, players } = createArena("dm");
+        const [a, b] = joinAll(game, players);
+        game.step(ARENA_ROUND_COUNTDOWN - 1);
+        expect(game.started).toBe(false);
+        expect(b.protectionTicker).toBe(0);
+        game.step(1.2);
+        expect(game.started).toBe(true);
+        expect(b.protectionTicker).toBeGreaterThan(1.5);
+        expect(a.protectionTicker).toBeGreaterThan(1.5);
+    });
+
+    test("A player that comes back takes no damage for 2 seconds, then takes it", () => {
+        const { game, joined } = start("dm");
+        const [a, b] = joined;
+        game.step(spawnProtection + 0.1);
+
+        kill(b, a);
+        expect(b.dead).toBe(true);
+        game.step(DELAY + 0.1);
+        expect(b.dead).toBe(false);
+        expect(b.protectionTicker).toBeGreaterThan(1.5);
+
+        hitFor(b, a, 999);
+        expect(b.dead).toBe(false);
+        expect(b.health).toBe(GameConfig.player.health);
+        expect(a.kills).toBe(1);
+
+        game.step(spawnProtection + 0.1);
+        hitFor(b, a, 999);
+        expect(b.dead).toBe(true);
+        expect(a.kills).toBe(2);
+    });
+
+    test("The gas never closes", () => {
+        const { game } = start("tdm");
+        game.step(120);
+        expect(game.gas.mode).toBe(GasMode.Inactive);
+        expect(game.gas.isInGas(v2.create(1, 1))).toBe(false);
+    });
+
+    test("Old modes keep their rules: no protection, the dead stay dead", () => {
+        const { game, players, results } = createArena("1v1");
+        const [a, b] = joinAll(game, players);
+        game.step(ARENA_ROUND_COUNTDOWN + 0.1);
+        expect(a.protectionTicker).toBe(0);
+        // the first hit already counts
+        kill(b, a);
+        expect(b.dead).toBe(true);
+        expect(game.over).toBe(true);
+        expect(results).toEqual([0]);
+    });
+
+    function hitFor(player: Player, source: Player, amount: number) {
+        player.damage({
+            amount,
+            damageType: GameConfig.DamageType.Player,
+            dir: v2.randomUnit(),
+            source,
+        });
+    }
 });

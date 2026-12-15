@@ -241,6 +241,7 @@ export class ArenaGame extends Game {
             const arenaPlayer = this.arenaPlayers[this._slotByPlayer.get(player)!];
             player.respawn(this._getRespawnPos(player, arenaPlayer.team));
             this.rules.loadout(player, arenaPlayer);
+            if (this.rules.spawnProtection > 0) player.protect(this.rules.spawnProtection);
         }
     }
 
@@ -274,6 +275,8 @@ export class ArenaGame extends Game {
                 if (this.countdown <= 0) {
                     this.started = true;
                     if (this.rules.gas) this.gas.advanceGasStage();
+                    // the protection runs from the first moment they can move
+                    this._protectAll();
                 }
             }
 
@@ -282,10 +285,20 @@ export class ArenaGame extends Game {
 
         super.update(dt);
         this._updateRespawns();
+
+        // the time limit ends the round without anyone dying, so the victory rule is asked here
+        const limit = this.rules.timeLimit;
+        if (limit !== undefined && this.started && this.startedTime >= limit) this.checkGameOver();
+    }
+
+    private _protectAll() {
+        const seconds = this.rules.spawnProtection;
+        if (seconds <= 0) return;
+        for (const player of this.playerBarn.livingPlayers) player.protect(seconds);
     }
 
     /** What the victory rule sees of the round right now */
-    private _roundView(): ArenaRoundView {
+    roundView(): ArenaRoundView {
         const aliveTeams = new Set<ArenaTeam>();
         for (const player of this.playerBarn.livingPlayers) {
             if (player.dead) continue;
@@ -302,19 +315,20 @@ export class ArenaGame extends Game {
         return { aliveTeams: [...aliveTeams], kills, elapsed: this.startedTime };
     }
 
-    // shortcut: only called when a player dies or leaves, so a rule that ends the round on a
-    // timer (deathmatch) also needs a call from update()
+    // called by the game when a player dies or leaves, and by update() once `timeLimit` is over
     override checkGameOver() {
         if (this.over || !this.started) return;
 
-        const winner = this.rules.victory(this._roundView());
+        const winner = this.rules.victory(this.roundView());
         if (winner === undefined) return;
 
         this.over = true;
 
+        // with respawn the winners may be dead and waiting, so every player is looked at,
+        // the living ones first
         const winnerPlayer = this.playerBarn.livingPlayers.find((p) => {
             return !p.dead && this.getArenaTeam(p) === winner;
-        });
+        }) ?? this.playerBarn.players.find((p) => this.getArenaTeam(p) === winner);
         this.winningTeamId = winnerPlayer?.teamId ?? 0;
 
         // send win emoji after 1 second

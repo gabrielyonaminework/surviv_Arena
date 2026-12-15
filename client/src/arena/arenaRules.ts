@@ -56,6 +56,15 @@ export interface ArenaRules {
     /** match score: rounds a team needs to win to take the match */
     roundsToWin: number;
     respawn: ArenaRespawn;
+    /** seconds a player takes no damage when the round starts and after each respawn, 0 for none */
+    spawnProtection: number;
+    /** kills a team needs to win the round, shown on the score. undefined: no kill score */
+    killsToWin?: number;
+    /**
+     * Round length in seconds, undefined for no limit. Once it is reached `victory` is asked on
+     * every tick (not only when someone dies), so it must end the round, with the winner or -1.
+     */
+    timeLimit?: number;
     /**
      * Gives the loadout to a player that just joined the round. Runs again whenever a rule
      * (a respawn, a level up) needs to hand it out.
@@ -67,6 +76,15 @@ export interface ArenaRules {
      */
     victory: (round: ArenaRoundView) => ArenaRoundResult | undefined;
 }
+
+/** Kills a team needs to win a deathmatch */
+export const DEATHMATCH_KILLS_TO_WIN = 15;
+/** Seconds a deathmatch lasts at most */
+export const DEATHMATCH_TIME_LIMIT = 8 * 60;
+/** Seconds a dead player waits to come back in a deathmatch */
+export const DEATHMATCH_RESPAWN_DELAY = 3;
+/** Seconds without taking damage when a deathmatch player spawns */
+export const DEATHMATCH_SPAWN_PROTECTION = 2;
 
 /** Gives the kit picked by the player: weapons, armor, backpack, scope, items and ammo */
 export function giveArenaKit(player: Player, arenaPlayer: ArenaRoundPlayer) {
@@ -117,6 +135,21 @@ export function eliminationVictory(round: ArenaRoundView): ArenaRoundResult | un
     return round.aliveTeams.length === 1 ? round.aliveTeams[0] : -1;
 }
 
+/**
+ * The first team to reach `killsToWin` kills wins. When the time is up, the team with the most
+ * kills wins, and a tie at the top is a draw (-1). Kills against the own team do not count
+ * (see `Player.kill`), so `round.kills` already has only kills against other teams.
+ */
+export function killsVictory(killsToWin: number, timeLimit: number) {
+    return (round: ArenaRoundView): ArenaRoundResult | undefined => {
+        const best = Math.max(...round.kills);
+        if (best < killsToWin && round.elapsed < timeLimit) return undefined;
+
+        const leaders = round.kills.flatMap((k, team) => (k === best ? [team] : []));
+        return leaders.length === 1 ? leaders[0] : -1;
+    };
+}
+
 function classicRules(mode: ArenaMode): ArenaRules {
     return {
         id: mode,
@@ -126,8 +159,23 @@ function classicRules(mode: ArenaMode): ArenaRules {
         gas: true,
         roundsToWin: ARENA_ROUNDS_TO_WIN,
         respawn: { type: "none" },
+        spawnProtection: 0,
         loadout: giveArenaKit,
         victory: eliminationVictory,
+    };
+}
+
+/** Deathmatch and Team Deathmatch: a single round, respawn, no gas, the kills decide */
+function deathmatchRules(mode: ArenaMode): ArenaRules {
+    return {
+        ...classicRules(mode),
+        gas: false,
+        roundsToWin: 1,
+        respawn: { type: "timed", delay: DEATHMATCH_RESPAWN_DELAY },
+        spawnProtection: DEATHMATCH_SPAWN_PROTECTION,
+        killsToWin: DEATHMATCH_KILLS_TO_WIN,
+        timeLimit: DEATHMATCH_TIME_LIMIT,
+        victory: killsVictory(DEATHMATCH_KILLS_TO_WIN, DEATHMATCH_TIME_LIMIT),
     };
 }
 
@@ -138,6 +186,10 @@ export const ArenaModeRules: Record<ArenaMode, ArenaRules> = {
     "3v3": classicRules("3v3"),
     // free for all, every player is its own team
     "1v1v1": classicRules("1v1v1"),
+    // free for all with respawn, every player is its own team
+    "dm": deathmatchRules("dm"),
+    // two teams with respawn, the kills of the team add up
+    "tdm": deathmatchRules("tdm"),
 };
 
 export function getArenaRules(mode: ArenaMode): ArenaRules {

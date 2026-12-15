@@ -8,10 +8,12 @@ import {
     ArenaKits,
     type ArenaLobbyState,
     type ArenaMode,
+    ArenaModeLabel,
     ArenaModes,
     ArenaModeTeamCount,
     ArenaModeTeamSize,
     type ArenaPlayerInfo,
+    type ArenaScoreboard,
     type ArenaTeam,
 } from "./arenaTypes.ts";
 
@@ -28,8 +30,8 @@ export interface ArenaAppBridge {
     leaveGame(): void;
 }
 
-const TEAM_NAMES = ["Blue", "Red", "Green"] as const;
-const TEAM_COLORS = ["#4a8fe7", "#e74a4a", "#5cc35c"] as const;
+const TEAM_NAMES = ["Blue", "Red", "Green", "Yellow"] as const;
+const TEAM_COLORS = ["#4a8fe7", "#e74a4a", "#5cc35c", "#e7c84a"] as const;
 const KIT_KEY = "survev_arena_kit";
 /** not bound by the game (see inputBinds.ts) */
 const KIT_PICKER_KEY = "KeyK";
@@ -141,8 +143,37 @@ function teamLabel(state: ArenaLobbyState, team: ArenaTeam) {
     return `${TEAM_NAMES[team]} team`;
 }
 
-function scoreLine(state: ArenaLobbyState) {
-    return state.score.join(" - ");
+/** true when the mode is won by kills (deathmatch) and not by rounds */
+function scoresByKills(state: ArenaLobbyState) {
+    return getArenaRules(state.mode).killsToWin !== undefined;
+}
+
+/** The teams that have a player: a deathmatch room may have empty teams */
+function activeTeams(state: ArenaLobbyState): ArenaTeam[] {
+    return teamIndexes(state).filter((team) => state.players.some((p) => p.team === team));
+}
+
+/** Kills of the round on modes that score by kills, else undefined */
+function killBoard(state: ArenaLobbyState, board: ArenaScoreboard | undefined) {
+    if (!scoresByKills(state)) return undefined;
+    return board?.round === state.round ? board : undefined;
+}
+
+/** What a team has: kills on deathmatch modes, rounds won on the others */
+function teamPoints(state: ArenaLobbyState, board: ArenaScoreboard | undefined, team: ArenaTeam) {
+    if (scoresByKills(state)) return killBoard(state, board)?.kills[team] ?? 0;
+    return state.score[team] ?? 0;
+}
+
+function scoreLine(state: ArenaLobbyState, board: ArenaScoreboard | undefined) {
+    const teams = scoresByKills(state) ? activeTeams(state) : teamIndexes(state);
+    return teams.map((team) => teamPoints(state, board, team)).join(" - ");
+}
+
+/** 7:05 */
+function formatTime(seconds: number) {
+    const s = Math.max(0, Math.ceil(seconds));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
 export class ArenaUi {
@@ -235,6 +266,7 @@ export class ArenaUi {
                 // measurements, the render key skips those so open dropdowns stay open
                 this.render();
             },
+            onScore: () => this.render(),
             onStartRound: (createConnection: () => Connection, joinToken: string) => {
                 this.app.startRound(createConnection, joinToken);
                 this.render(true);
@@ -406,6 +438,7 @@ export class ArenaUi {
             // measurements are updated in place by updateNet()
             s ? { ...s.state, net: undefined, hostPerf: undefined } : undefined,
             s?.youId,
+            s?.scoreboard,
             // the public url arrives with site_info, which may load after the room is created
             this.inviteLink(),
         ]);
@@ -423,7 +456,7 @@ export class ArenaUi {
         }
 
         if (inGame) {
-            this.root.innerHTML = this.renderHud(s.state, s.you, countdown);
+            this.root.innerHTML = this.renderHud(s.state, s.you, countdown, s.scoreboard);
         } else {
             this.root.innerHTML = this.renderLobby(s, countdown);
         }
@@ -481,12 +514,13 @@ export class ArenaUi {
         const modes = ArenaModes.map((m) => {
             return `<button class="arena-btn small ${
                 this.createMode === m ? "sel" : ""
-            }" data-act="create-mode" data-arg="${m}">${m}</button>`;
+            }" data-act="create-mode" data-arg="${m}">${ArenaModeLabel[m]}</button>`;
         }).join("");
         return `
         <div class="arena-panel-wrap"><div class="arena-panel">
             <h2>ARENA</h2>
-            <div class="arena-sub">1v1 · 2v2 · 3v3 teams or 1v1v1 free for all on small maps.
+            <div class="arena-sub">1v1 · 2v2 · 3v3 teams or 1v1v1 free for all on small maps, or
+                Deathmatch and Team Deathmatch with respawn.
                 Peer to peer: the room creator hosts the match.</div>
             ${this.error ? `<div class="arena-error">${esc(this.error)}</div>` : ""}
             <div class="arena-row">${this.renderKitSelect()}</div>
@@ -544,10 +578,10 @@ export class ArenaUi {
             ? `<button class="arena-btn small" data-act="team" data-arg="${team}">Join</button>`
             : "";
 
+        // the lobby shows rounds won, deathmatch has a single round and shows its kills in the HUD
+        const points = scoresByKills(state) ? "" : ` · ${state.score[team] ?? 0}`;
         return `<div class="arena-team" style="border-color:${TEAM_COLORS[team]}">
-            <h3><span style="color:${TEAM_COLORS[team]}">${TEAM_NAMES[team]} · ${
-            state.score[team] ?? 0
-        }</span>${join}</h3>
+            <h3><span style="color:${TEAM_COLORS[team]}">${TEAM_NAMES[team]}${points}</span>${join}</h3>
             ${rows}
         </div>`;
     }
@@ -576,7 +610,7 @@ export class ArenaUi {
                 const enabled = isHost && (s as ArenaHostSession).canSetMode(m);
                 return `<button class="arena-btn small ${
                     state.mode === m ? "sel" : ""
-                }" data-act="mode" data-arg="${m}" ${enabled ? "" : "disabled"}>${m}</button>`;
+                }" data-act="mode" data-arg="${m}" ${enabled ? "" : "disabled"}>${ArenaModeLabel[m]}</button>`;
             }).join("");
             body = `
                 <div class="arena-row"><span>Mode:</span>${modes}</div>
@@ -609,7 +643,12 @@ export class ArenaUi {
         } else if (state.phase === "finished") {
             const w = state.winner ?? 0;
             title = "MATCH OVER";
-            body = `<div class="arena-score" style="color:${TEAM_COLORS[w]}">${teamLabel(state, w)} wins!</div>`;
+            body = w === -1
+                ? `<div class="arena-score">Draw!</div>`
+                : `<div class="arena-score" style="color:${TEAM_COLORS[w]}">${teamLabel(state, w)} wins!</div>`;
+            if (scoresByKills(state)) {
+                body += `<div class="arena-sub">Kills: ${scoreLine(state, s.scoreboard)}</div>`;
+            }
             actions = isHost
                 ? `<button class="arena-btn green" data-act="lobby">Back to lobby</button>`
                 : `<div class="arena-status">Waiting for the host…</div>`;
@@ -622,6 +661,10 @@ export class ArenaUi {
                 <div class="arena-sub">${next ? esc(next) : "Kit changes apply on the next round"}</div>`;
         }
 
+        const rules = getArenaRules(state.mode);
+        const goal = rules.killsToWin !== undefined
+            ? `first to ${rules.killsToWin} kills, or most kills after ${formatTime(rules.timeLimit ?? 0)}`
+            : `first to ${rules.roundsToWin} rounds wins`;
         const roomCode = state.room
             ? `<div class="arena-code" data-act="copy-code" title="Click to copy the invite link">${
                 esc(state.room)
@@ -629,9 +672,7 @@ export class ArenaUi {
                <input class="arena-input arena-link" data-act="select-link" readonly value="${
                 esc(this.inviteLink())
             }" />
-               <div class="arena-sub">Click the code to copy the invite link · first to ${
-                getArenaRules(state.mode).roundsToWin
-            } rounds wins</div>`
+               <div class="arena-sub">Click the code to copy the invite link · ${goal}</div>`
             : "";
 
         return `
@@ -676,36 +717,54 @@ export class ArenaUi {
         return `<span style="color:${TEAM_COLORS[w]}">${teamLabel(state, w)}</span> won the round`;
     }
 
-    private renderHud(state: ArenaLobbyState, you: ArenaPlayerInfo | undefined, countdown: number) {
+    private renderHud(
+        state: ArenaLobbyState,
+        you: ArenaPlayerInfo | undefined,
+        countdown: number,
+        board: ArenaScoreboard | undefined,
+    ) {
         const score = (team: ArenaTeam) => {
-            return `<span style="color:${TEAM_COLORS[team]}">${state.score[team] ?? 0}</span>`;
+            return `<span style="color:${TEAM_COLORS[team]}">${teamPoints(state, board, team)}</span>`;
         };
-        const round = `<span class="round">ROUND ${state.round}${
+        const rules = getArenaRules(state.mode);
+        // deathmatch: the time left and the kills to win instead of the round
+        const label = rules.killsToWin !== undefined
+            ? `${
+                formatTime((rules.timeLimit ?? 0) - (killBoard(state, board)?.elapsed ?? 0))
+            } · FIRST TO ${rules.killsToWin}`
+            : `ROUND ${state.round}`;
+        const round = `<span class="round">${label}${
             you
                 ? ` · <span class="you" style="color:${TEAM_COLORS[you.team]}">${
                     isFreeForAll(state) ? "YOU" : TEAM_NAMES[you.team].toUpperCase()
                 }</span>`
                 : ""
         }</span>`;
-        const teams = teamIndexes(state);
+        // the game only hides "Waiting for players..." when the gas starts, a mode without gas
+        // would keep it on screen for the whole round: hide it once the round is running
+        if (!rules.gas && (killBoard(state, board)?.elapsed ?? 0) >= 1) {
+            document.getElementById("ui-waiting-text")?.style.setProperty("display", "none");
+        }
+        const teams = scoresByKills(state) ? activeTeams(state) : teamIndexes(state);
         // 2 teams: blue score · round · red score, free for all: round · every score
         const hud = `<div class="arena-hud">${
-            teams.length === 2 ? `${score(0)}${round}${score(1)}` : `${round}${teams.map(score).join("")}`
+            teams.length === 2 ? `${score(teams[0])}${round}${score(teams[1])}` : `${round}${teams.map(score).join("")}`
         }</div><div class="arena-net" data-net="hud"></div>${this.renderKitBar(you)}`;
 
         let banner = "";
         if (state.phase === "intermission") {
             banner = `<div class="arena-banner">
                 <div class="big">${this.roundResultText(state)}</div>
-                <div class="small">${scoreLine(state)} · next round in ${countdown}s</div>
+                <div class="small">${scoreLine(state, board)} · next round in ${countdown}s</div>
             </div>`;
         } else if (state.phase === "finished") {
             const w = state.winner ?? 0;
             // spectators have no team, they just see who won
-            const title = !you ? "MATCH OVER" : you.team === w ? "VICTORY" : "DEFEAT";
+            const title = w === -1 ? "DRAW" : !you ? "MATCH OVER" : you.team === w ? "VICTORY" : "DEFEAT";
+            const result = w === -1 ? "Tied on kills" : `${teamLabel(state, w)} wins`;
             banner = `<div class="arena-banner">
-                <div class="big" style="color:${TEAM_COLORS[w]}">${title}</div>
-                <div class="small">${teamLabel(state, w)} wins · ${scoreLine(state)}</div>
+                <div class="big" style="${w === -1 ? "" : `color:${TEAM_COLORS[w]}`}">${title}</div>
+                <div class="small">${result} · ${scoreLine(state, board)}</div>
                 <div class="arena-row"><button class="arena-btn small" data-act="quit-round">Continue</button></div>
             </div>`;
         }

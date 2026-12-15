@@ -3,16 +3,28 @@
  * Kept free of DOM / node imports so the worker can import it too.
  */
 
-export type ArenaMode = "1v1" | "2v2" | "3v3" | "1v1v1";
+export type ArenaMode = "1v1" | "2v2" | "3v3" | "1v1v1" | "dm" | "tdm";
 
-export const ArenaModes: ArenaMode[] = ["1v1", "2v2", "3v3", "1v1v1"];
+export const ArenaModes: ArenaMode[] = ["1v1", "2v2", "3v3", "1v1v1", "dm", "tdm"];
 
-/** Players per team */
+/** Name of the mode on the lobby buttons */
+export const ArenaModeLabel: Record<ArenaMode, string> = {
+    "1v1": "1v1",
+    "2v2": "2v2",
+    "3v3": "3v3",
+    "1v1v1": "1v1v1",
+    "dm": "Deathmatch",
+    "tdm": "Team Deathmatch",
+};
+
+/** Players per team (at most, see `arenaStartProblem`) */
 export const ArenaModeTeamSize: Record<ArenaMode, number> = {
     "1v1": 1,
     "2v2": 2,
     "3v3": 3,
     "1v1v1": 1,
+    "dm": 1,
+    "tdm": 3,
 };
 
 /** Number of teams (sides) in the match */
@@ -21,6 +33,8 @@ export const ArenaModeTeamCount: Record<ArenaMode, number> = {
     "2v2": 2,
     "3v3": 2,
     "1v1v1": 3,
+    "dm": 4,
+    "tdm": 2,
 };
 
 /** Max players a room of this mode holds */
@@ -28,7 +42,29 @@ export function arenaModeCapacity(mode: ArenaMode) {
     return ArenaModeTeamSize[mode] * ArenaModeTeamCount[mode];
 }
 
-/** Team index, 0 = blue, 1 = red, 2 = green */
+/**
+ * Why the room cannot start yet, from the number of players in each team, or undefined when
+ * the teams are right. The classic modes need every team full. Deathmatch starts with 2 to 4
+ * players, Team Deathmatch with 2 or 3 players on each team (the same on both).
+ */
+export function arenaStartProblem(mode: ArenaMode, counts: number[]): string | undefined {
+    const size = ArenaModeTeamSize[mode];
+    if (mode === "dm") {
+        const players = counts.reduce((a, b) => a + b, 0);
+        return players >= 2 ? undefined : "Deathmatch needs 2 to 4 players";
+    }
+    if (mode === "tdm") {
+        const ok = counts.every((c) => c === counts[0]) && counts[0] >= 2;
+        return ok ? undefined : "Each team needs the same number of players, 2 or 3";
+    }
+    if (counts.some((c) => c !== size)) {
+        if (mode === "1v1v1") return "Free for all needs 3 players";
+        return `Each team needs ${size} player${size > 1 ? "s" : ""}`;
+    }
+    return undefined;
+}
+
+/** Team index, 0 = blue, 1 = red, 2 = green, 3 = yellow */
 export type ArenaTeam = number;
 
 /** Winner of a round: a team index or -1 for a draw */
@@ -148,6 +184,14 @@ export interface ArenaHostPerf {
     tps: number;
 }
 
+/** Kills of each team and the time played, sent while a round with a kill score is on */
+export interface ArenaScoreboard {
+    round: number;
+    kills: number[];
+    /** seconds since the round started, after the countdown */
+    elapsed: number;
+}
+
 export interface ArenaLobbyState {
     room: string;
     /** connection quality of each guest, keyed by peer id (filled by the host) */
@@ -161,8 +205,8 @@ export interface ArenaLobbyState {
     score: number[];
     round: number;
     phase: "lobby" | "playing" | "intermission" | "finished";
-    /** winner of the match when phase is finished */
-    winner?: ArenaTeam;
+    /** winner of the match when phase is finished, -1 for a draw */
+    winner?: ArenaRoundResult;
     /** winner of the last round */
     lastRoundWinner?: ArenaRoundResult;
 }
@@ -176,6 +220,7 @@ export type ArenaCtlMsg =
     | { t: "setKit"; kit: string }
     | { t: "setTeam"; team: ArenaTeam }
     | { t: "ready"; ready: boolean }
+    | { t: "score"; score: ArenaScoreboard }
     /** a player moves to the spectators (in the lobby) */
     | { t: "spectate" }
     /** joinToken is a spectate token for spectators, same join flow as players */
@@ -207,6 +252,7 @@ export type FromWorkerMsg =
     | { t: "send"; connId: number; data: ArrayBuffer }
     | { t: "closeConn"; connId: number; reason?: string }
     | { t: "roundOver"; round: number; winner: ArenaRoundResult }
+    | { t: "score"; score: ArenaScoreboard }
     | { t: "perf"; perf: ArenaHostPerf }
     | { t: "spectatorReady"; round: number; token: string }
     | { t: "error"; message: string };
