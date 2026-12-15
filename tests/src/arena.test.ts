@@ -6,7 +6,10 @@ import {
     eliminationVictory,
     getArenaRules,
     giveArenaKit,
+    GUNGAME_GEAR,
+    GUNGAME_WEAPONS,
     killsVictory,
+    levelsVictory,
 } from "../../client/src/arena/arenaRules.ts";
 import {
     ARENA_ROUND_COUNTDOWN,
@@ -20,6 +23,8 @@ import { Config } from "../../server/src/config.ts";
 import type { Client } from "../../server/src/game/client.ts";
 import type { Player } from "../../server/src/game/objects/player.ts";
 import { NoOpSocket } from "../../server/src/game/socket.ts";
+import type { GunDef } from "../../shared/defs/gameObjects/gunDefs.ts";
+import { GameObjectDefs } from "../../shared/defs/register.ts";
 import { GameConfig, GasMode } from "../../shared/gameConfig.ts";
 import * as net from "../../shared/net/net.ts";
 import { v2 } from "../../shared/utils/v2.ts";
@@ -1124,5 +1129,267 @@ describe("Deathmatch overtime", () => {
         kill(b, a);
         expect(game.overtime).toBe(false);
         expect(results).toEqual([0]);
+    });
+});
+
+describe("Gungame", () => {
+    const rules = getArenaRules("gungame");
+    const { respawn, spawnProtection } = rules;
+    const DELAY = respawn.type === "timed" ? respawn.delay : 0;
+    /** time for a victim to come back and lose the protection of the spawn */
+    const BACK = DELAY + spawnProtection + 0.3;
+    const LAST = GUNGAME_WEAPONS.length;
+
+    function start() {
+        const arena = createArena("gungame");
+        const joined = joinAll(arena.game, arena.players);
+        arena.game.step(ARENA_ROUND_COUNTDOWN + 0.1);
+        expect(arena.game.started).toBe(true);
+        return { ...arena, joined };
+    }
+
+    /** kills a player with a weapon (a gun by default) and waits for it to come back, if the round goes on */
+    function slay(victim: Player, killer: Player, weapon = "ak47") {
+        for (let i = 0; i < 200 && !victim.dead; i++) {
+            victim.damage({
+                amount: 999,
+                damageType: GameConfig.DamageType.Player,
+                gameSourceType: weapon,
+                dir: v2.randomUnit(),
+                source: killer,
+            });
+            victim.game.step(0.1);
+        }
+        expect(victim.dead).toBe(true);
+        victim.game.step(BACK);
+    }
+
+    /** the killer makes `kills` kills against the victim with guns */
+    function climb(killer: Player, victim: Player, kills: number) {
+        for (let i = 0; i < kills; i++) slay(victim, killer);
+    }
+
+    test("The mode is declared with the decided rules", () => {
+        expect(GUNGAME_WEAPONS.length).toBe(12);
+        expect(new Set(GUNGAME_WEAPONS).size).toBe(12);
+        // the last weapon is a melee one, the others are guns
+        expect(GameObjectDefs.typeToDef(GUNGAME_WEAPONS[11]).type).toBe("melee");
+        for (const type of GUNGAME_WEAPONS.slice(0, 11)) {
+            expect(GameObjectDefs.typeToDef(type).type).toBe("gun");
+        }
+        expect(rules.teamSize).toBe(1);
+        expect(rules.teamCount).toBe(4);
+        expect(rules.gas).toBe(false);
+        expect(rules.roundsToWin).toBe(1);
+        expect(rules.respawn).toEqual({ type: "timed", delay: 3 });
+        expect(rules.spawnProtection).toBe(2);
+        expect(rules.timeLimit).toBe(8 * 60);
+        expect(rules.killsToWin).toBeUndefined();
+        expect(rules.noLoot).toBe(true);
+        expect(rules.overtime?.gasStages).toBe(DEATHMATCH_OVERTIME_GAS);
+        expect(rules.levels?.weapons).toBe(GUNGAME_WEAPONS);
+        expect(rules.levels?.meleeDeathPenalty).toBe(1);
+        // the other modes have no levels
+        for (const mode of ["1v1", "dm", "tdm"] as const) {
+            expect(getArenaRules(mode).levels).toBeUndefined();
+            expect(getArenaRules(mode).noLoot).toBeUndefined();
+        }
+        expect(arenaStartProblem("gungame", [1, 0, 0, 0])).toBeDefined();
+        expect(arenaStartProblem("gungame", [1, 1, 0, 0])).toBeUndefined();
+        expect(arenaStartProblem("gungame", [1, 1, 1, 1])).toBeUndefined();
+    });
+
+    test("Everybody starts at level 1 with the first weapon and the same gear", () => {
+        const { game, joined } = start();
+        for (const player of joined) {
+            expect(game.levelOf(player)).toBe(0);
+            expect(player.weapons[0].type).toBe(GUNGAME_WEAPONS[0]);
+            expect(player.weapons[1].type).toBe("");
+            expect(player.weapons[2].type).toBe("fists");
+            expect(player.curWeapIdx).toBe(GameConfig.WeaponSlot.Primary);
+            expect(player.helmet).toBe(GUNGAME_GEAR.helmet);
+            expect(player.chest).toBe(GUNGAME_GEAR.chest);
+            expect(player.backpack).toBe(GUNGAME_GEAR.backpack);
+            expect(player.invManager.get("bandage")).toBe(10);
+            expect(player.invManager.get("healthkit")).toBe(1);
+        }
+    });
+
+    test("A kill raises the level and swaps the weapon on the spot, loaded and with ammo", () => {
+        const { game, joined } = start();
+        const [a, b] = joined;
+        a.weapons[0].ammo = 0;
+        a.invManager.set("762mm", 0);
+
+        slay(b, a);
+        expect(game.levelOf(a)).toBe(1);
+        expect(a.weapons[0].type).toBe(GUNGAME_WEAPONS[1]);
+        expect(a.weapons[0].ammo).toBe((GameObjectDefs.typeToDef("ak47") as GunDef).maxClip);
+        expect(a.invManager.get("762mm")).toBeGreaterThan(0);
+        expect(a.curWeapIdx).toBe(GameConfig.WeaponSlot.Primary);
+        expect(game.roundView().levels).toEqual([1, 0, 0, 0]);
+
+        // the swap does not wait for anybody to come back: check it right at the kill
+        const c = joined[2];
+        c.protectionTicker = 0;
+        c.damage({
+            amount: 999,
+            damageType: GameConfig.DamageType.Player,
+            gameSourceType: "ak47",
+            dir: v2.randomUnit(),
+            source: a,
+        });
+        game.step(0.2);
+        expect(c.dead).toBe(true);
+        expect(a.weapons[0].type).toBe(GUNGAME_WEAPONS[2]);
+        expect(game.levelOf(a)).toBe(2);
+        // the rest of the gear stays: the swap does not heal
+        a.invManager.set("bandage", 3);
+        slay(b, a);
+        expect(a.invManager.get("bandage")).toBe(3);
+    });
+
+    test("Dying does not lower the level, the dead come back with the weapon of their level", () => {
+        const { game, joined } = start();
+        const [a, b] = joined;
+        climb(b, a, 2);
+        expect(game.levelOf(b)).toBe(2);
+
+        slay(b, a);
+        expect(game.levelOf(b)).toBe(2);
+        expect(b.dead).toBe(false);
+        expect(b.weapons[0].type).toBe(GUNGAME_WEAPONS[2]);
+        expect(b.weapons[0].ammo).toBeGreaterThan(0);
+    });
+
+    test("Dying to a melee weapon lowers the level by one, never below the first", () => {
+        const { game, joined } = start();
+        const [a, b] = joined;
+        climb(a, b, 3);
+        expect(game.levelOf(a)).toBe(3);
+
+        slay(a, b, "fists");
+        expect(game.levelOf(a)).toBe(2);
+        expect(a.weapons[0].type).toBe(GUNGAME_WEAPONS[2]);
+        // the one that killed with the fists climbs as for any kill
+        expect(game.levelOf(b)).toBe(1);
+
+        // a player at the first level stays there
+        slay(b, a, "fists");
+        slay(b, a, "fists");
+        expect(game.levelOf(b)).toBe(0);
+        slay(b, a, "fists");
+        expect(game.levelOf(b)).toBe(0);
+    });
+
+    test("The kill with the knife on the last level wins", () => {
+        const { game, results, joined } = start();
+        const [a, b] = joined;
+        climb(a, b, LAST - 1);
+        expect(game.levelOf(a)).toBe(LAST - 1);
+        expect(game.over).toBe(false);
+
+        // on the knife: only the melee weapon, in hand
+        expect(a.weapons[0].type).toBe("");
+        expect(a.weapons[2].type).toBe(GUNGAME_WEAPONS[LAST - 1]);
+        expect(a.curWeapIdx).toBe(GameConfig.WeaponSlot.Melee);
+
+        slay(b, a, GUNGAME_WEAPONS[LAST - 1]);
+        expect(game.over).toBe(true);
+        expect(results).toEqual([0]);
+    });
+
+    test("Dying to a melee weapon on the knife level goes back to the last gun", () => {
+        const { game, joined } = start();
+        const [a, b] = joined;
+        climb(a, b, LAST - 1);
+        slay(a, b, "bowie");
+        expect(game.levelOf(a)).toBe(LAST - 2);
+        expect(a.weapons[0].type).toBe(GUNGAME_WEAPONS[LAST - 2]);
+        expect(game.over).toBe(false);
+    });
+
+    test("Levels victory: the last weapon, the time, the highest level and the tie", () => {
+        const rule = levelsVictory(12, 480, true);
+        expect(rule({ aliveTeams: [], kills: [], levels: [11, 3], elapsed: 100 })).toBeUndefined();
+        expect(rule({ aliveTeams: [], kills: [], levels: [3, 12], elapsed: 100 })).toBe(1);
+        expect(rule({ aliveTeams: [], kills: [], levels: [4, 6, 2], elapsed: 480 })).toBe(1);
+        expect(rule({ aliveTeams: [], kills: [], levels: [5, 5, 2], elapsed: 480 })).toEqual({ overtime: [0, 1] });
+        expect(rule({ aliveTeams: [], kills: [], levels: [0, 0], elapsed: 479 })).toBeUndefined();
+        expect(levelsVictory(12, 480)({ aliveTeams: [], kills: [], levels: [5, 5], elapsed: 480 })).toBe(-1);
+    });
+
+    test("When the time is up the highest level wins", () => {
+        const { game, results, joined } = start();
+        const [a, b] = joined;
+        climb(b, a, 2);
+        climb(a, b, 1);
+        game.step(DEATHMATCH_TIME_LIMIT - game.startedTime + 1);
+        expect(game.over).toBe(true);
+        expect(results).toEqual([1]);
+    });
+
+    test("A tie at the top when the time is up goes to the overtime of the tied players", () => {
+        const { game, results, joined } = start();
+        const [a, b, c] = joined;
+        climb(a, c, 2);
+        climb(b, c, 2);
+        game.step(DEATHMATCH_TIME_LIMIT - game.startedTime + 1);
+
+        expect(game.overtime).toBe(true);
+        expect(game.over).toBe(false);
+        expect(results).toEqual([]);
+        expect(game.roundView().overtime).toEqual([0, 1]);
+        // the tied come back with the weapon of their level, the others watch
+        expect(a.weapons[0].type).toBe(GUNGAME_WEAPONS[2]);
+        expect(c.dead).toBe(true);
+
+        // the overtime is decided by surviving, the levels stay as they are
+        slay(a, b);
+        expect(game.over).toBe(true);
+        expect(results).toEqual([1]);
+        expect(game.levelOf(b)).toBe(2);
+    });
+
+    test("There is no loot: the dead drop nothing and nothing can be picked up from the ground", () => {
+        const { game, joined } = start();
+        const [a, b] = joined;
+        const before = game.lootBarn.loots.length;
+
+        slay(b, a);
+        game.step(1);
+        expect(game.lootBarn.loots.length).toBe(before);
+
+        // a gun, a knife and healing lying next to the player
+        for (const type of ["awc", "bayonet", "healthkit", "chest03"]) {
+            game.lootBarn.addLoot(type, a.pos, 0, 1, { noSideAmmo: true });
+            const loot = game.lootBarn.loots.at(-1)!;
+            const gear = [a.weapons[0].type, a.weapons[2].type, a.invManager.get("healthkit"), a.chest];
+            a.pickupTicker = 0;
+            a.pickupLoot(loot);
+            expect([a.weapons[0].type, a.weapons[2].type, a.invManager.get("healthkit"), a.chest]).toEqual(gear);
+            expect(loot.destroyed).toBe(false);
+        }
+
+        // the own weapon cannot be dropped either
+        const drop = new net.DropItemMsg();
+        drop.item = a.weapons[0].type;
+        drop.weapIdx = GameConfig.WeaponSlot.Primary;
+        a.dropItem(drop);
+        expect(a.weapons[0].type).toBe(GUNGAME_WEAPONS[1]);
+    });
+
+    test("The other modes still drop loot and allow pickups", () => {
+        const { game, players } = createArena("dm");
+        const [a, b] = joinAll(game, players);
+        game.step(ARENA_ROUND_COUNTDOWN + 0.1);
+        expect(game.allowsLoot()).toBe(true);
+        const before = game.lootBarn.loots.length;
+        for (let i = 0; i < 200 && !b.dead; i++) {
+            b.damage({ amount: 999, damageType: GameConfig.DamageType.Player, dir: v2.randomUnit(), source: a });
+            game.step(0.1);
+        }
+        expect(b.dead).toBe(true);
+        expect(game.lootBarn.loots.length).toBeGreaterThan(before);
     });
 });

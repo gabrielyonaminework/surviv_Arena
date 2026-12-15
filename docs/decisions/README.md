@@ -33,3 +33,4 @@ elas decidem.
 - [0004](0004-agent-workflow.md): fluxo de trabalho com agentes
 - [0005](0005-deathmatch-overtime.md): overtime no Deathmatch e no Team Deathmatch (substitui a regra de empate da 0002)
 - [0006](0006-home-hosting.md): IP público automático e renovação do UPnP para hospedar em casa
+- [0007](0007-gungame-rules.md): regras do Gungame

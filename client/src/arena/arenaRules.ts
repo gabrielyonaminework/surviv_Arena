@@ -13,6 +13,7 @@ import { GameObjectDefs } from "../../../shared/defs/register.ts";
 import { GameConfig, GasMode } from "../../../shared/gameConfig.ts";
 import {
     ARENA_ROUNDS_TO_WIN,
+    type ArenaKit,
     type ArenaMode,
     ArenaModeTeamCount,
     ArenaModeTeamSize,
@@ -32,6 +33,11 @@ export interface ArenaRoundView {
     kills: number[];
     /** seconds since the round started (after the countdown) */
     elapsed: number;
+    /**
+     * levels reached by each team (its best player), only on the modes with `ArenaRules.levels`.
+     * A team with `levels.weapons.length` levels made the kill with the last weapon.
+     */
+    levels?: number[];
     /** teams still fighting in the overtime, undefined while it has not started */
     overtime?: ArenaTeam[];
 }
@@ -67,6 +73,22 @@ export type ArenaRespawn =
     | { type: "none" }
     | { type: "timed"; delay: number };
 
+/**
+ * Levels, read by `ArenaGame` (the Gungame): a player starts at level 0 and every kill it makes
+ * (not against its own team) raises it by one, until the kill with the last weapon, which wins.
+ * The weapon in use is `weapons[level]`. Levels do not change in the overtime.
+ * - the new weapon is handed out at once (`giveWeapon`), with the rest of the gear untouched
+ * - a player that comes back after dying gets the weapon of its level with `ArenaRules.loadout`
+ */
+export interface ArenaLevels {
+    /** one weapon per level, first to last; the last one is the knife of the final kill */
+    weapons: string[];
+    /** levels lost by dying to a melee weapon (never below level 0) */
+    meleeDeathPenalty: number;
+    /** puts the weapon of `level` in the hands of a player, loaded, replacing the one it has */
+    giveWeapon: (player: Player, level: number) => void;
+}
+
 export interface ArenaRules {
     id: string;
     /** players per team, 1 makes every player its own team */
@@ -90,9 +112,13 @@ export interface ArenaRules {
     timeLimit?: number;
     /**
      * Gives the loadout to a player that just joined the round. Runs again whenever a rule
-     * (a respawn, a level up) needs to hand it out.
+     * (a respawn, the overtime) needs to hand it out. `level` is 0 on the modes without `levels`.
      */
-    loadout: (player: Player, arenaPlayer: ArenaRoundPlayer) => void;
+    loadout: (player: Player, arenaPlayer: ArenaRoundPlayer, level: number) => void;
+    /** levels of the player, raised by kills. undefined: the mode has none */
+    levels?: ArenaLevels;
+    /** true: nothing is dropped by the dead and nothing is picked up or dropped (see `Game.allowsLoot`) */
+    noLoot?: boolean;
     /** what happens when `victory` answers with an overtime. undefined: the mode has none */
     overtime?: ArenaOvertime;
     /**
@@ -125,10 +151,8 @@ export const DEATHMATCH_OVERTIME_GAS: StageData[] = [
     { mode: GasMode.Moving, duration: 12, rad: 0, damage: 20 },
 ];
 
-/** Gives the kit picked by the player: weapons, armor, backpack, scope, items and ammo */
-export function giveArenaKit(player: Player, arenaPlayer: ArenaRoundPlayer) {
-    const kit = getArenaKit(arenaPlayer.kit);
-
+/** Armor, backpack, scope and healing items of a kit, without the weapons */
+function giveArenaGear(player: Player, kit: Omit<ArenaKit, "id" | "name" | "weapons">) {
     player.backpack = kit.backpack;
     player.helmet = kit.helmet;
     player.chest = kit.chest;
@@ -142,6 +166,87 @@ export function giveArenaKit(player: Player, arenaPlayer: ArenaRoundPlayer) {
         player.invManager.set(kit.scope as InventoryItem, 1);
         player.scope = kit.scope;
     }
+}
+
+/**
+ * Weapons of the Gungame, level 1 to 12: the strong automatic ones first, then the weaker guns,
+ * pistols last and the knife at the end (the kill with the last one wins). Edit the list here,
+ * any `shared/defs` gun or melee works (a melee weapon only makes sense as the last one).
+ */
+export const GUNGAME_WEAPONS = [
+    "scar",
+    "ak47",
+    "m4a1",
+    "mp5",
+    "vector",
+    "spas12",
+    "m870",
+    "mp220",
+    "deagle",
+    "m1911",
+    "m9",
+    "bowie",
+];
+/** Levels lost by dying to a melee weapon in the Gungame */
+export const GUNGAME_MELEE_DEATH_PENALTY = 1;
+/** Same gear for everybody in the Gungame, picked by nobody: armor, backpack, scope and healing */
+export const GUNGAME_GEAR = {
+    helmet: "helmet02",
+    chest: "chest02",
+    backpack: "backpack02",
+    scope: "2xscope",
+    items: { bandage: 10, healthkit: 1, soda: 2 },
+};
+
+/**
+ * Puts the weapon of the level in the hands of the player, loaded and with the ammo of the
+ * backpack full, in place of the one it has. Everything else it carries stays as it is.
+ */
+export function giveGungameWeapon(player: Player, level: number) {
+    const type = GUNGAME_WEAPONS[Math.min(level, GUNGAME_WEAPONS.length - 1)];
+    const def = GameObjectDefs.typeToDef(type);
+    const weapons = player.weaponManager;
+    const { Primary, Secondary, Melee } = GameConfig.WeaponSlot;
+
+    // a reload or a burst of the old weapon does not go on with the new one
+    player.cancelAction();
+    weapons.bursts.length = 0;
+    weapons.scheduledReload = false;
+
+    weapons.setWeapon(Secondary, "", 0);
+    if (def.type === "gun") {
+        const ammoType = def.ammo as InventoryItem;
+        if (player.invManager.isValid(ammoType)) {
+            player.invManager.set(ammoType, player.invManager.getMaxCapacity(ammoType));
+        }
+        weapons.setWeapon(Melee, "fists", 0);
+        weapons.setWeapon(Primary, type, def.maxClip);
+        weapons.setCurWeapIndex(Primary, true);
+    } else {
+        weapons.setWeapon(Primary, "", 0);
+        weapons.setWeapon(Melee, type, 0);
+        weapons.setCurWeapIndex(Melee, true);
+    }
+
+    player.inventoryDirty = true;
+    player.weapsDirty = true;
+    player.setDirty();
+}
+
+/** The Gungame loadout: the fixed gear and the weapon of the level of the player */
+export function giveGungameLoadout(player: Player, _arenaPlayer: ArenaRoundPlayer, level: number) {
+    giveArenaGear(player, GUNGAME_GEAR);
+    giveGungameWeapon(player, level);
+    player.weaponManager.showNextThrowable();
+    player.zoomDirty = true;
+    player.recalculateScale();
+}
+
+/** Gives the kit picked by the player: weapons, armor, backpack, scope, items and ammo */
+export function giveArenaKit(player: Player, arenaPlayer: ArenaRoundPlayer) {
+    const kit = getArenaKit(arenaPlayer.kit);
+
+    giveArenaGear(player, kit);
 
     for (let slot = 0; slot < kit.weapons.length; slot++) {
         const type = kit.weapons[slot];
@@ -182,13 +287,32 @@ export function eliminationVictory(round: ArenaRoundView): ArenaRoundResult | un
  * already has only kills against other teams.
  */
 export function killsVictory(killsToWin: number, timeLimit: number, overtime = false) {
+    return scoreVictory((round) => round.kills, killsToWin, timeLimit, overtime);
+}
+
+/**
+ * Same as `killsVictory` for the levels: the first team to reach `levelsToWin` levels wins (the
+ * kill with the last weapon), or the team with the highest level when the time is up, and a
+ * tie at the top goes to overtime with `overtime`.
+ */
+export function levelsVictory(levelsToWin: number, timeLimit: number, overtime = false) {
+    return scoreVictory((round) => round.levels ?? [], levelsToWin, timeLimit, overtime);
+}
+
+function scoreVictory(
+    score: (round: ArenaRoundView) => number[],
+    goal: number,
+    timeLimit: number,
+    overtime: boolean,
+) {
     return (round: ArenaRoundView): ArenaVerdict => {
         if (round.overtime) return eliminationVictory(round);
 
-        const best = Math.max(...round.kills);
-        if (best < killsToWin && round.elapsed < timeLimit) return undefined;
+        const points = score(round);
+        const best = Math.max(...points);
+        if (best < goal && round.elapsed < timeLimit) return undefined;
 
-        const leaders = round.kills.flatMap((k, team) => (k === best ? [team] : []));
+        const leaders = points.flatMap((k, team) => (k === best ? [team] : []));
         if (leaders.length === 1) return leaders[0];
         return overtime ? { overtime: leaders } : -1;
     };
@@ -224,6 +348,28 @@ function deathmatchRules(mode: ArenaMode): ArenaRules {
     };
 }
 
+/**
+ * Gungame: free for all with the rules of the Deathmatch (single round, respawn after 3 s, 2 s of
+ * protection, no gas, 8 minutes, a tie goes to overtime), but the score is the level: every kill
+ * swaps the weapon for the next of `GUNGAME_WEAPONS` and the kill with the last one wins. Nobody
+ * loses a level by dying, except to a melee weapon. No loot: the gear is the same for all.
+ */
+function gungameRules(): ArenaRules {
+    const count = GUNGAME_WEAPONS.length;
+    return {
+        ...deathmatchRules("gungame"),
+        killsToWin: undefined,
+        loadout: giveGungameLoadout,
+        levels: {
+            weapons: GUNGAME_WEAPONS,
+            meleeDeathPenalty: GUNGAME_MELEE_DEATH_PENALTY,
+            giveWeapon: giveGungameWeapon,
+        },
+        noLoot: true,
+        victory: levelsVictory(count, DEATHMATCH_TIME_LIMIT, true),
+    };
+}
+
 /** The modes the lobby offers. A new mode adds its entry here and its id to `ArenaMode` */
 export const ArenaModeRules: Record<ArenaMode, ArenaRules> = {
     "1v1": classicRules("1v1"),
@@ -235,6 +381,8 @@ export const ArenaModeRules: Record<ArenaMode, ArenaRules> = {
     "dm": deathmatchRules("dm"),
     // two teams with respawn, the kills of the team add up
     "tdm": deathmatchRules("tdm"),
+    // free for all with respawn where every kill swaps the weapon, the knife kill wins
+    "gungame": gungameRules(),
 };
 
 export function getArenaRules(mode: ArenaMode): ArenaRules {

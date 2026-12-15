@@ -1,6 +1,8 @@
 import { Game, type JoinTokenData } from "../../../../server/src/game/game.ts";
 import type { Group } from "../../../../server/src/game/group.ts";
+import type { DamageParams } from "../../../../server/src/game/objects/gameObject.ts";
 import type { Player } from "../../../../server/src/game/objects/player.ts";
+import { GameObjectDefs } from "../../../../shared/defs/register.ts";
 import { GameConfig, TeamMode } from "../../../../shared/gameConfig.ts";
 import { util } from "../../../../shared/utils/util.ts";
 import { v2, type Vec2 } from "../../../../shared/utils/v2.ts";
@@ -44,6 +46,9 @@ export class ArenaGame extends Game {
 
     /** dead players waiting to come back, with the `startedTime` they come back at */
     private _respawnAt = new Map<Player, number>();
+
+    /** levels reached by each player on the modes with `rules.levels`, missing: level 0 */
+    private _levels = new Map<Player, number>();
 
     /** true while the game updates its objects (the deaths of the tick are being counted) */
     private _updating = false;
@@ -108,6 +113,37 @@ export class ArenaGame extends Game {
         return this.arenaPlayers[slot].team;
     }
 
+    /** Level of a player (see `ArenaLevels`), always 0 on the modes without levels */
+    levelOf(player: Player) {
+        return this._levels.get(player) ?? 0;
+    }
+
+    override allowsLoot() {
+        return !this.rules.noLoot;
+    }
+
+    /**
+     * A kill raises the level of the killer and hands it the next weapon at once, even
+     * loaded in the middle of a fight; dying to a melee weapon lowers the level of the victim.
+     * The levels do not change in the overtime, it is decided by surviving.
+     */
+    override onPlayerKilled(player: Player, killer: Player | undefined, params: DamageParams) {
+        const levels = this.rules.levels;
+        if (!levels || this.over || this._overtimeTeams) return;
+        if (!killer || !this._slotByPlayer.has(killer) || !this._slotByPlayer.has(player)) return;
+
+        const last = levels.weapons.length;
+        const level = Math.min(this.levelOf(killer) + 1, last);
+        this._levels.set(killer, level);
+        // a killer that died in the same moment gets the weapon when it comes back
+        if (!killer.dead && level < last) levels.giveWeapon(killer, level);
+
+        const def = GameObjectDefs.typeToDefSafe(params.gameSourceType ?? "");
+        if (def?.type === "melee" && params.damageType === GameConfig.DamageType.Player) {
+            this._levels.set(player, Math.max(0, this.levelOf(player) - levels.meleeDeathPenalty));
+        }
+    }
+
     /**
      * Changes the kit a player gets the next time `rules.loadout` runs for it, which is the
      * respawn: the round start already handed out the kit it joined with.
@@ -124,7 +160,7 @@ export class ArenaGame extends Game {
         this._slotByPlayer.set(player, slot);
 
         this._moveToTeamSpawn(player, arenaPlayer.team);
-        this.rules.loadout(player, arenaPlayer);
+        this.rules.loadout(player, arenaPlayer, this.levelOf(player));
         this._registerPendingSpectators();
     }
 
@@ -233,7 +269,7 @@ export class ArenaGame extends Game {
                 player.wearingPan = false;
             }
             player.health = GameConfig.player.health;
-            this.rules.loadout(player, arenaPlayer);
+            this.rules.loadout(player, arenaPlayer, this.levelOf(player));
             player.setDirty();
             player.setGroupStatuses();
         }
@@ -311,7 +347,7 @@ export class ArenaGame extends Game {
             this._respawnAt.delete(player);
             const arenaPlayer = this.arenaPlayers[this._slotByPlayer.get(player)!];
             player.respawn(this._getRespawnPos(player, arenaPlayer.team));
-            this.rules.loadout(player, arenaPlayer);
+            this.rules.loadout(player, arenaPlayer, this.levelOf(player));
             if (this.rules.spawnProtection > 0) player.protect(this.rules.spawnProtection);
         }
     }
@@ -391,9 +427,20 @@ export class ArenaGame extends Game {
             if (team !== undefined) kills[team] += player.kills;
         }
 
+        let levels: number[] | undefined;
+        if (this.rules.levels) {
+            // the best level of each team
+            levels = new Array<number>(this.teamCount).fill(0);
+            for (const [player, level] of this._levels) {
+                const team = this.getArenaTeam(player);
+                if (team !== undefined) levels[team] = Math.max(levels[team], level);
+            }
+        }
+
         return {
             aliveTeams: [...aliveTeams],
             kills,
+            levels,
             elapsed: this.startedTime,
             overtime: this._overtimeTeams,
         };

@@ -18,6 +18,7 @@ Quando as Issues do GitHub forem ligadas, cada item deste arquivo vira uma issue
 - [x] F1: renascimento no mesmo `Player` dentro da partida (`respawn: { type: "timed", delay }`, ver `ARENA.md`), commits 9e74974e e 427e49ea
 - [x] M1: Deathmatch (2 a 4 jogadores) e Team Deathmatch (2 ou 3 por time) no lobby, uma rodada, 15 abates ou 8 min, renasce em 3 s, 2 s de proteção, sem gás (ver `ARENA.md`), commits 6e3c6931, 8d819e64 e f5432a18
 - [x] M1: overtime quando o Deathmatch ou o Team Deathmatch termina empatado no tempo (só os empatados, sem renascer, gás fecha em cerca de 60 s, último vivo vence, ver `ARENA.md`), commit 78af7522
+- [x] M2: Gungame gradual (12 armas da mais forte até a faca, 1 abate por arma, morrer para arma branca rebaixa 1 nível, equipamento fixo e sem itens no chão, 2 a 4 jogadores, 8 min com overtime, ver `ARENA.md`), commits d62cc1b7, 11af109e e 7f6ed495
 - [x] Repo preparado para agentes: `AGENTS.md`, `CONTRIBUTING.md` (fluxo de branches, merge com CI verde e revisão opcional), templates de PR e issue, CI em PR para dev e master, `CODEOWNERS`, `NOTICE.md`, `docs/decisions/` e script das issues, commits 9c410711, 409552df, cc5fade9, 7b3407fd, e999bc96 e 592d4c7a
 - [x] Hospedagem em casa: o IP público é descoberto sozinho (`arenaAutoPublicUrl`) e o link de convite acompanha a troca sem reiniciar a API; a porta 3000 aberta por UPnP é renovada antes de expirar (`arenaUpnp`, desligado por padrão), sem dependência nova (ver `HOSTING.md`, `ARENA.md` e `docs/decisions/0006-home-hosting.md`), commit 87a1e156
 
@@ -86,8 +87,18 @@ times, os abates do time somam).
 Cada abate troca a arma do jogador pela próxima de uma lista; vence quem fizer o abate com a última.
 
 - Depende de: F1, F2.
-- Em aberto: lista e ordem das armas; quantos abates por nível; se morrer (ou morrer para faca)
-  rebaixa o nível; se o loadout de colete, capacete e cura é fixo.
+- Decidido: 12 armas, das mais fortes até a faca no fim (`GUNGAME_WEAPONS` em `arenaRules.ts`, fácil de
+  editar): SCAR-H, AK-47, M4A1-S, MP5, Vector, SPAS-12, M870, MP220, DEagle 50, M1911, M9 e a faca
+  (`bowie`); o abate com a faca vence. 1 abate por arma. Morrer não rebaixa; morrer para arma branca
+  (melee, inclusive os punhos) rebaixa 1 nível, nunca abaixo do primeiro. Colete, capacete, mochila e
+  cura fixos e iguais para todos (`GUNGAME_GEAR`: nível 2, luneta 2x, 10 bandagens, 1 kit de saúde, 2
+  refrigerantes); o kit do lobby não vale. Sem itens no chão (`noLoot`): o morto não larga nada e
+  ninguém pega nem larga itens, então nenhuma arma pula nível. Cada um por si, 2 a 4 jogadores; renasce
+  em 3 s com 2 s de proteção; sem gás. A arma nova entra na hora do abate, carregada e com munição.
+  Placar na tela com o nível ("7/12") e a arma de cada jogador, KNIFE em destaque para quem está na faca.
+- Decidido por bom senso: tempo máximo de 8 min (o do Deathmatch); ao acabar, vence o maior nível; empate
+  no topo vai para o overtime do Deathmatch (os níveis não mudam nele). Nota
+  `docs/decisions/0007-gungame-rules.md`.
 
 ### M3. Augments estilo roguelike
 

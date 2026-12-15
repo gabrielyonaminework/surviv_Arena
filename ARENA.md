@@ -1,4 +1,4 @@
-# Modo Arena (1v1 · 2v2 · 3v3 · 1v1v1 · Deathmatch · Team Deathmatch, peer to peer)
+# Modo Arena (1v1 · 2v2 · 3v3 · 1v1v1 · Deathmatch · Team Deathmatch · Gungame, peer to peer)
 
 Partidas curtas por rodadas em mapas pequenos. Quem cria a sala hospeda a partida no próprio
 navegador; os outros jogadores conectam direto nele via WebRTC. O servidor só é usado para os
@@ -18,6 +18,8 @@ Modos:
   quem ficar vivo por último.
 - **Deathmatch** e **Team Deathmatch**: com renascimento, valem por abates (veja a seção
   "Deathmatch e Team Deathmatch" abaixo).
+- **Gungame**: free for all (2 a 4 jogadores) com renascimento; cada abate troca a sua arma pela
+  próxima da lista de 12, e vence quem abater com a faca (veja a seção "Gungame" abaixo).
 
 Regras:
 
@@ -93,7 +95,9 @@ interface ArenaRules {
     killsToWin?: number; // abates para vencer; com ele o placar e a tela mostram abates
     timeLimit?: number; // segundos; passado o tempo, `victory` é chamada a cada tick
     overtime?: { gasStages: StageData[] }; // o que acontece quando `victory` pede overtime (veja abaixo)
-    loadout(player, arenaPlayer): void; // o que o jogador recebe ao entrar na rodada
+    levels?: ArenaLevels; // níveis por abate (Gungame, veja abaixo)
+    noLoot?: boolean; // sem itens no chão: os mortos não largam nada e ninguém pega ou larga itens
+    loadout(player, arenaPlayer, level): void; // o que o jogador recebe ao entrar na rodada; level é 0 sem `levels`
     // time vencedor, -1 empate, { overtime: times } para prorrogar, undefined para seguir
     victory(round: ArenaRoundView): ArenaRoundResult | { overtime: ArenaTeam[] } | undefined;
 }
@@ -101,6 +105,7 @@ interface ArenaRules {
 interface ArenaRoundView {
     aliveTeams: ArenaTeam[]; // times com alguém vivo
     kills: number[]; // abates contra outros times, por time
+    levels?: number[]; // melhor nível de cada time, só em modo com `levels`
     elapsed: number; // segundos desde o começo da rodada
     overtime?: ArenaTeam[]; // times que ainda disputam o overtime (undefined antes dele)
 }
@@ -244,6 +249,42 @@ de overtime sem `rules.overtime` como empate.
 
 Limites conhecidos: se quase todos saem no meio da partida, o jogador que fica espera o tempo
 acabar (a partida só termina por abates ou tempo); a proteção não termina ao atirar.
+
+## Gungame
+
+Modo `gungame`, em `ArenaModeRules` (função `gungameRules`, parte de `deathmatchRules`). Decisões
+em `docs/decisions/0007-gungame-rules.md`.
+
+- Cada um por si, **2 a 4 jogadores** (como o Deathmatch), uma rodada, sem gás, **8 min**,
+  renasce em **3 s** com **2 s** de proteção, e empate no topo vai para o **overtime** (igual ao
+  do Deathmatch: só os empatados ficam, o último vivo vence, `DEATHMATCH_OVERTIME_GAS`).
+- **12 níveis, 1 abate por nível.** `GUNGAME_WEAPONS` (em `arenaRules.ts`, é só editar a lista):
+  SCAR-H, AK-47, M4A1-S, MP5, Vector, SPAS-12, M870, MP220, DEagle 50, M1911, M9 e a faca
+  (`bowie`). Nos níveis de arma de fogo o jogador usa só essa arma (a faca fica
+  nos punhos); no último só tem a faca. O abate com a faca vence (`levelsVictory`).
+- **Morrer não rebaixa. Morrer para uma arma branca (qualquer `melee`, inclusive os punhos)
+  rebaixa 1 nível**, nunca abaixo do primeiro (`ArenaLevels.meleeDeathPenalty`). Quem morreu volta
+  com a arma do seu nível.
+- A arma nova entra na hora do abate, carregada e com a munição da mochila cheia
+  (`giveGungameWeapon`); colete, cura e o resto não mudam (subir de nível não cura).
+- **Equipamento fixo e igual para todos** (`GUNGAME_GEAR`): capacete e colete nível 2, mochila
+  nível 2, luneta 2x, 10 bandagens, 1 kit de saúde e 2 refrigerantes. Sem granadas. O kit
+  escolhido no lobby não vale (o lobby mostra "Same gear for everybody").
+- **Sem itens no chão** (`noLoot: true`, `Game.allowsLoot()`): o morto não larga nada, e
+  `Player.pickupLoot` e `Player.dropItem` não fazem nada. Assim ninguém pula nível com arma do
+  chão, nem ganha cura ou colete extra. Os itens do mapa continuam visíveis, mas não dá para pegar.
+- No overtime os níveis não mudam (só vale sobreviver).
+- Tela: no topo, o nome de cada jogador, o nível (`7/12`) e a arma em uso; quem está na faca
+  aparece com **KNIFE** em vermelho. A tela de fim mostra os níveis.
+
+Ganchos genéricos que o modo adicionou (os outros modos não mudam):
+
+- `ArenaRules.levels` (`ArenaLevels`: `weapons`, `meleeDeathPenalty`, `giveWeapon`), `noLoot` e o
+  terceiro argumento `level` do `loadout`; `ArenaRoundView.levels` e `ArenaScoreboard.levels`.
+- `Game.onPlayerKilled(player, killer, params)`, chamado em `Player.kill` antes de checar o fim do
+  jogo. `killer` é quem recebe o abate (indefinido em suicídio, gás e abate no próprio time).
+  `ArenaGame` o usa para subir e descer níveis.
+- `Game.allowsLoot()` (padrão `true`).
 
 ## Rodando localmente
 
