@@ -62,7 +62,7 @@ function createPlayerNameText() {
         fontWeight: "bold",
         fontSize: device.pixelRatio > 1 ? 30 : 22,
         align: "center",
-        // white so the tint picks the color: teammates cyan, everyone else white
+        // white so the tint picks the color: teammates cyan, enemies red
         fill: 0xffffff,
         stroke: 0,
         strokeThickness: 0,
@@ -857,7 +857,7 @@ export class Player implements AbstractObject {
         // a spectator watches the active player from outside, so that name is shown too
         const nameMode = playerBarn.nameTagMode;
         this.nameText.text = playerBarn.getPlayerName(this.__id, activeId, false);
-        this.nameText.tint = inSameGroup ? 0x00ffff : 0xffffff;
+        this.nameText.tint = inSameGroup ? 0x00ffff : 0xff4d4d;
         this.nameText.visible = (!isActivePlayer || isSpectating)
             && (nameMode == "all" || (nameMode == "team" && inSameGroup));
 
