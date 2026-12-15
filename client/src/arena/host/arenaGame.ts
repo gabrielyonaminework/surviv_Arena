@@ -57,7 +57,7 @@ export class ArenaGame extends Game {
 
     private _joinTicker = 0;
     countdown = -1;
-    private _roundOverSent = false;
+    protected _roundOverSent = false;
 
     /** dead players waiting to come back, with the `startedTime` they come back at */
     private _respawnAt = new Map<Player, number>();
@@ -150,6 +150,11 @@ export class ArenaGame extends Game {
         return this._levels.get(player) ?? 0;
     }
 
+    /** Only the players of the match can be followed, not the zombies of the story */
+    override canSpectate(player: Player) {
+        return this._slotByPlayer.has(player);
+    }
+
     override allowsLoot() {
         return !this.rules.noLoot;
     }
@@ -208,7 +213,9 @@ export class ArenaGame extends Game {
 
     private _registerPendingSpectators() {
         if (this._pendingSpectators.size === 0 || this.over) return;
-        const target = this.playerBarn.livingPlayers.find((p) => !p.dead && !p.disconnected);
+        const target = this.playerBarn.livingPlayers.find((p) => {
+            return !p.dead && !p.disconnected && this._slotByPlayer.has(p);
+        });
         if (!target) return;
         for (const token of this._pendingSpectators) {
             this.addSpectateToken(token, {
@@ -221,7 +228,7 @@ export class ArenaGame extends Game {
         this._pendingSpectators.clear();
     }
 
-    private _getTeamSpawnCenter(team: ArenaTeam): Vec2 {
+    protected _getTeamSpawnCenter(team: ArenaTeam): Vec2 {
         const center = this.map.center;
         const dist = (this.map.width - 2 * (this.map.shoreInset + this.map.grassInset)) * 0.36;
         // teams spread evenly around the center (opposite sides with 2 teams)
@@ -229,7 +236,7 @@ export class ArenaGame extends Game {
         return v2.add(center, v2.mul(v2.create(Math.cos(angle), Math.sin(angle)), dist));
     }
 
-    private _findTeamSpawn(player: Player, team: ArenaTeam): Vec2 {
+    protected _findTeamSpawn(player: Player, team: ArenaTeam): Vec2 {
         const spawnCenter = this._getTeamSpawnCenter(team);
         return this.map.getRandomSpawnPos(
             () => v2.add(spawnCenter, util.randomPointInCircle(6)),
@@ -281,7 +288,7 @@ export class ArenaGame extends Game {
         return undefined;
     }
 
-    private _moveToTeamSpawn(player: Player, team: ArenaTeam) {
+    protected _moveToTeamSpawn(player: Player, team: ArenaTeam) {
         const pos = this._findMapStart(team) ?? this._findTeamSpawn(player, team);
         v2.set(player.pos, pos);
         player.layer = 0;
@@ -438,7 +445,7 @@ export class ArenaGame extends Game {
         }
     }
 
-    private _freezePlayers() {
+    protected _freezePlayers() {
         for (const player of this.playerBarn.players) {
             player.moveLeft = false;
             player.moveRight = false;

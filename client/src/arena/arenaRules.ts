@@ -128,6 +128,8 @@ export interface ArenaRules {
     noLoot?: boolean;
     /** the players choose an augment between rounds (see `augments.ts`) */
     augments?: boolean;
+    /** the lobby offers no bots */
+    noBots?: boolean;
     /** seconds between a round and the next one, `ARENA_ROUND_INTERVAL` when undefined */
     intermission?: number;
     /** what happens when `victory` answers with an overtime. undefined: the mode has none */
@@ -395,13 +397,30 @@ function gungameRules(): ArenaRules {
 }
 
 /**
+ * Story: one squad against zombies, a single round without respawn or gas. `StoryGame` runs the
+ * mission and decides when it ends: team 0 wins when it is complete, -1 when everyone died.
+ * No bots: they don't follow the objectives and the extraction waits for every survivor.
+ */
+function storyRules(): ArenaRules {
+    return {
+        ...classicRules("story"),
+        maps: ["story"],
+        gas: false,
+        roundsToWin: 1,
+        noBots: true,
+        victory: () => undefined,
+    };
+}
+
+/**
  * Development only (`?arenaMap=<id>`, see `ArenaUi.openTraining`): walk a map alone or with bots,
  * to see it. Deathmatch without a score: nobody wins, the dead come back after 3 s, on any map.
  */
 function trainingRules(): ArenaRules {
     return {
         ...deathmatchRules("training"),
-        maps: Object.keys(ArenaMaps) as MapDefKey[],
+        // the story map is an empty island without `StoryGame`
+        maps: (Object.keys(ArenaMaps) as MapDefKey[]).filter((map) => map !== "story"),
         killsToWin: undefined,
         timeLimit: undefined,
         overtime: undefined,
@@ -425,6 +444,8 @@ export const ArenaModeRules: Record<ArenaMode, ArenaRules> = {
     // the classic 1v1 and 2v2 with an augment to choose between the rounds
     "aug1v1": augmentRules("aug1v1"),
     "aug2v2": augmentRules("aug2v2"),
+    // co-op mission against zombies
+    "story": storyRules(),
     // development only
     "training": trainingRules(),
 };

@@ -20,6 +20,7 @@ import { PotatoSpring } from "./maps/potatoSpringDefs.ts";
 import { RuaSemSaida } from "./maps/ruaSemSaidaDefs.ts";
 import { Savannah } from "./maps/savannahDefs.ts";
 import { Snow } from "./maps/snowDefs.ts";
+import { Story } from "./maps/storyDefs.ts";
 import { testFaction, testNormal } from "./maps/testDefs.ts";
 import { Turkey } from "./maps/turkeyDefs.ts";
 import { Woods } from "./maps/woodsDefs.ts";
@@ -65,6 +66,7 @@ const _MapDefs = {
     arena: Arena,
     rua_sem_saida: RuaSemSaida,
     patio_quadrado: PatioQuadrado,
+    story: Story,
 
     /* STRIP_FROM_PROD_CLIENT:START */
     test_normal: testNormal,

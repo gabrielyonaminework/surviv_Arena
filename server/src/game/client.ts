@@ -779,7 +779,7 @@ export class Client {
         // and not including it in the list will mess up the index for prev/next keybinds
         const shouldSpectate = (p: Player) => {
             if (includeCurrent && p === this.spectating) return true;
-            return !p.dead;
+            return !p.dead && this.game.canSpectate(p);
         };
 
         if (this.shouldSpectateTeam()) {
@@ -817,7 +817,7 @@ export class Client {
         if (player && !spectateTeam) {
             killer = player.getAliveKiller();
         }
-        if (killer) return killer;
+        if (killer && this.game.canSpectate(killer)) return killer;
         return this.getSpectablePlayers()[0];
     }
 

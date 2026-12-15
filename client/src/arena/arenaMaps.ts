@@ -74,6 +74,8 @@ export const ArenaMaps: Partial<Record<MapDefKey, ArenaMapInfo>> = {
             at(-40, 34, 3),
         ],
     },
+    // the town and the start of the survivors are built by `StoryGame`
+    story: { id: "story", label: "Supply Run", spawns: [] },
 };
 
 /** Name of the map in the lobby */

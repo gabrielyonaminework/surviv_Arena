@@ -23,6 +23,7 @@ Modos:
   próxima da lista de 12, e vence quem abater com a faca (veja a seção "Gungame" abaixo).
 - **Augments 1v1** e **Augments 2v2**: como o 1v1 e o 2v2, mas entre as rodadas cada jogador escolhe
   1 de 3 melhorias que valem até o fim da partida (veja a seção "Augments" abaixo).
+- **Story (co-op)**: missão cooperativa contra zumbis, de 1 a 4 jogadores (veja [STORY.md](STORY.md)).
 
 Regras:
 
@@ -78,6 +79,7 @@ Ganchos adicionados ao jogo base (sem mudar o comportamento dos modos normais):
 
 - `Game.onPlayerJoined(player, joinData)`, chamado depois que o jogador entra e recebe o loadout.
 - `JoinTokenData.arenaSlot`.
+- `Game.canSpectate(player)`: quem assiste na arena só segue jogadores da partida (nunca um zumbi da história).
 - `MapDef.gameConfig.gasStages` (opcional; sem ele, valem os estágios normais).
 - Os valores padrão de `config.ts` foram para `configDefaults.ts`, que não depende do Node.
 
@@ -103,6 +105,7 @@ interface ArenaRules {
     levels?: ArenaLevels; // níveis por abate (Gungame, veja abaixo)
     noLoot?: boolean; // sem itens no chão: os mortos não largam nada e ninguém pega ou larga itens
     augments?: boolean; // o jogador escolhe 1 de 3 augments entre as rodadas (veja "Augments")
+    noBots?: boolean; // o lobby não oferece bots (história)
     intermission?: number; // segundos entre as rodadas (`ARENA_ROUND_INTERVAL`, 6, quando não existe)
     loadout(player, arenaPlayer, level): void; // o que o jogador recebe ao entrar na rodada; level é 0 sem `levels`
     // time vencedor, -1 empate, { overtime: times } para prorrogar, undefined para seguir
@@ -442,9 +445,10 @@ layout: [
 
 | Mapa | Tamanho jogável | Modos | Subterrâneo | Segredos |
 |---|---|---|---|---|
-| `arena` | 112 (140 no 3v3) | todos | não | não |
+| `arena` | 112 (140 no 3v3) | todos, menos a história | não | não |
 | `rua_sem_saida` (Rua Sem Saída, inspirada em Nuketown, Call of Duty) | 150x130 | Deathmatch, Team Deathmatch, Gungame | porões das 2 mansões e 2 bunkers `bunker_structure_03` (uma escada para baixo em cada) | nenhum nesta leva (decisão 0010: só os que o jogo já tem) |
 | `patio_quadrado` (Pátio Quadrado, inspirado em Shipment, Call of Duty) | 100x100 | 1v1, 2v2, 1v1v1, Deathmatch, Gungame | não (de propósito) | não |
+| `story` (Supply Run, montado pelo `StoryGame`) | veja [STORY.md](STORY.md) | Story | não | não |
 
 O Pátio Quadrado tem simetria de um quarto de volta (a planta é um lado escrito uma vez e girado 4 vezes,
 mais uma caixa no centro), nada sorteado, 4 cantos de nascimento com 2 pontos cada (os times de 2 usam os

@@ -15,9 +15,10 @@ import type { Client } from "../../../../server/src/game/client.ts";
 import { ClientSocket } from "../../../../server/src/game/socket.ts";
 import type { GameWsDisconnectReason } from "../../../../shared/types/api.ts";
 import { getArenaRules } from "../arenaRules.ts";
-import type { FromWorkerMsg, ToWorkerMsg } from "../arenaTypes.ts";
+import { type ArenaRoundResult, type FromWorkerMsg, isStoryMode, type ToWorkerMsg } from "../arenaTypes.ts";
 import { ArenaGame } from "./arenaGame.ts";
 import { Config } from "./serverConfig.ts";
+import { StoryGame } from "./storyGame.ts";
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -81,18 +82,19 @@ self.onmessage = (e: MessageEvent<ToWorkerMsg>) => {
             case "startRound": {
                 stopGame();
                 const round = msg.round;
-                game = new ArenaGame(
-                    `arena-${round}-${Math.random().toString(16).slice(2)}`,
-                    getArenaRules(msg.mode),
-                    round,
-                    msg.players,
-                    (winner) => {
-                        // the final score goes out before the result
-                        postScore();
-                        post({ t: "roundOver", round, winner });
-                    },
-                    msg.map,
-                );
+                const id = `arena-${round}-${Math.random().toString(16).slice(2)}`;
+                const onRoundOver = (winner: ArenaRoundResult) => {
+                    // the final score goes out before the result
+                    postScore();
+                    post({ t: "roundOver", round, winner });
+                };
+                if (isStoryMode(msg.mode)) {
+                    const story = new StoryGame(id, round, msg.players, onRoundOver);
+                    story.onStoryStatus = (status) => post({ t: "story", round, status });
+                    game = story;
+                } else {
+                    game = new ArenaGame(id, getArenaRules(msg.mode), round, msg.players, onRoundOver, msg.map);
+                }
                 game.onSpectatorReady = (token) => {
                     post({ t: "spectatorReady", round, token });
                 };

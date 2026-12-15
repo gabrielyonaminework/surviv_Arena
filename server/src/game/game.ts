@@ -450,6 +450,10 @@ export class Game {
     allowsLoot(): boolean {
         return true;
     }
+    /** False for a player nobody can follow as a spectator, like the zombies of the story mode */
+    canSpectate(_player: Player): boolean {
+        return true;
+    }
     sendQuestProgress(_userId: string, _progress: Array<{ id: string; delta: number }>) {}
 
     /**
