@@ -25,7 +25,10 @@ Nome da branch de trabalho: pessoa (`joao`, `gabriel`), tipo (um de `COMMIT_FORM
 4. `git push origin <sua-branch>` e abra um PR para `dev` com o template, com `Closes #N`.
 5. Espere o CI ficar verde.
 6. Quem abriu o PR faz o merge em `dev` (merge commit) e apaga a branch.
-7. Release: PR de `dev` para `master` (também só com CI verde), depois a tag `v0.N`.
+7. Release: PR de `dev` para `master` (também só com CI verde), depois a tag `v0.N`. Atenção: se a opção
+   "Automatically delete head branches" do repositório estiver ligada, o merge desse PR apaga a `dev`
+   (aconteceu no PR #16). A `dev` deve ter proteção contra exclusão (ruleset "Restrict deletions"). Se
+   ela sumir, recrie: `git push origin origin/master:refs/heads/dev`.
 
 Um item = uma issue = um PR.
 

@@ -60,7 +60,9 @@ confira o que a tela mostra). Escreva no PR o que você rodou e o que não conse
 Detalhes em `CONTRIBUTING.md`. Resumo:
 
 - `master` é a versão estável para jogar. Hoje não há servidor de produção (só servidor local e P2P). Só
-  recebe PR vindo de `dev`. Cada release ganha a tag `v0.N`.
+  recebe PR vindo de `dev`. Cada release ganha a tag `v0.N`. O merge do PR de release `dev` -> `master`
+  apaga a `dev` se "Automatically delete head branches" estiver ligada sem proteção: a `dev` deve ter o
+  ruleset "Restrict deletions". Se sumir, recrie com `git push origin origin/master:refs/heads/dev`.
 - `dev` é a integração. Só recebe PR. O único requisito para o merge, em `dev` e em `master`, é o **CI
   verde**. Não precisa de aprovação.
 - Branch de trabalho: `<pessoa>/<tipo>/<item>`, por exemplo `joao/feat/m2-gungame` ou
