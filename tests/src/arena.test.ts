@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest";
+import { ArenaMaps, SPAWN_SEARCH_RADIUS } from "../../client/src/arena/arenaMaps.ts";
 import {
     type ArenaRules,
     DEATHMATCH_OVERTIME_GAS,
+    DEATHMATCH_RESPAWN_DELAY,
     DEATHMATCH_TIME_LIMIT,
     eliminationVictory,
     getArenaRules,
@@ -24,6 +26,7 @@ import type { Client } from "../../server/src/game/client.ts";
 import type { Player } from "../../server/src/game/objects/player.ts";
 import { NoOpSocket } from "../../server/src/game/socket.ts";
 import type { GunDef } from "../../shared/defs/gameObjects/gunDefs.ts";
+import type { MapDefKey } from "../../shared/defs/mapDefs.ts";
 import { GameObjectDefs } from "../../shared/defs/register.ts";
 import { GameConfig, GasMode } from "../../shared/gameConfig.ts";
 import * as net from "../../shared/net/net.ts";
@@ -34,7 +37,7 @@ Config.logging.logDate = false;
 Config.logging.debugLogs = false;
 Config.logging.infoLogs = false;
 
-function createArena(modeOrRules: ArenaMode | ArenaRules, kits: string[] = []) {
+function createArena(modeOrRules: ArenaMode | ArenaRules, kits: string[] = [], map?: MapDefKey) {
     const rules = typeof modeOrRules === "string" ? getArenaRules(modeOrRules) : modeOrRules;
     const size = rules.teamSize;
     const players: ArenaRoundPlayer[] = [];
@@ -47,7 +50,7 @@ function createArena(modeOrRules: ArenaMode | ArenaRules, kits: string[] = []) {
         });
     }
     const results: ArenaRoundResult[] = [];
-    const game = new ArenaGame("arena-test", rules, 1, players, (winner) => results.push(winner));
+    const game = new ArenaGame("arena-test", rules, 1, players, (winner) => results.push(winner), map);
     return { game, players, results };
 }
 
@@ -276,7 +279,7 @@ describe("Arena rules", () => {
             expect(rules.victory).toBe(eliminationVictory);
             expect(rules.loadout).toBe(giveArenaKit);
             expect(rules.respawn).toEqual({ type: "none" });
-            expect(rules.mapName).toBe("arena");
+            expect(rules.maps).toEqual(["arena"]);
             expect(rules.gas).toBe(true);
             expect(rules.roundsToWin).toBe(3);
         }
@@ -1391,5 +1394,100 @@ describe("Gungame", () => {
         }
         expect(b.dead).toBe(true);
         expect(game.lootBarn.loots.length).toBeGreaterThan(before);
+    });
+});
+
+describe("Arena hand-made maps", () => {
+    const MAP: MapDefKey = "rua_sem_saida";
+    const spawns = (game: ArenaGame, team?: number) => {
+        return ArenaMaps[MAP]!.spawns
+            .filter((s) => team === undefined || s.team === team)
+            .map((s) => v2.add(game.map.center, s.pos));
+    };
+    const near = (points: Array<{ x: number; y: number }>, pos: { x: number; y: number }) => {
+        return points.some((p) => v2.distance(p, pos) <= SPAWN_SEARCH_RADIUS);
+    };
+
+    test("The mode picks the map it accepts and falls back to the first one", () => {
+        expect(createArena("dm", [], MAP).game.mapName).toBe(MAP);
+        expect(createArena("dm").game.mapName).toBe("arena");
+        // the classic 1v1 only accepts the arena
+        expect(createArena("1v1", [], MAP).game.mapName).toBe("arena");
+    });
+
+    test("Team Deathmatch starts every team on its own spawn points", () => {
+        const { game, players } = createArena("tdm", [], MAP);
+        const joined = joinAll(game, players);
+        joined.forEach((p, i) => {
+            const team = players[i].team;
+            expect(near(spawns(game, team), p.pos), `player ${i} of team ${team}`).toBe(true);
+            expect(game.map.canPlayerSpawn(p.pos)).toBe(true);
+        });
+        // nobody on the same place
+        for (let i = 0; i < joined.length; i++) {
+            for (let j = i + 1; j < joined.length; j++) {
+                expect(v2.distance(joined[i].pos, joined[j].pos)).toBeGreaterThan(2);
+            }
+        }
+    });
+
+    test("Deathmatch starts each player on a different spawn point, then they come back on a spawn point", () => {
+        const { game, players } = createArena("dm", [], MAP);
+        const joined = joinAll(game, players);
+        const all = spawns(game);
+        for (const p of joined) expect(near(all, p.pos)).toBe(true);
+        const used = new Set(joined.map((p) => all.findIndex((s) => v2.distance(s, p.pos) <= SPAWN_SEARCH_RADIUS)));
+        expect(used.size).toBe(joined.length);
+
+        game.step(ARENA_ROUND_COUNTDOWN + 0.5);
+        const [a, b] = joined;
+        for (let i = 0; i < 6; i++) {
+            kill(b, a);
+            game.step(DEATHMATCH_RESPAWN_DELAY + 1);
+            expect(b.dead).toBe(false);
+            expect(near(all, b.pos)).toBe(true);
+            expect(game.map.canPlayerSpawn(b.pos)).toBe(true);
+            // the farthest point from the enemies that is free, at least the distance of any other free one
+            for (const other of joined.filter((p) => p !== b && !p.dead)) {
+                expect(v2.distance(b.pos, other.pos)).toBeGreaterThan(4);
+            }
+        }
+    });
+
+    test("The generated map keeps its way of starting: no spawn points", () => {
+        expect(ArenaMaps.arena!.spawns).toEqual([]);
+        const { game, players } = createArena("dm");
+        const joined = joinAll(game, players);
+        for (const p of joined) expect(game.map.canPlayerSpawn(p.pos)).toBe(true);
+    });
+
+    test("Every stair of the map takes a player down to the underground and back up", () => {
+        const { game, players } = createArena("dm", [], MAP);
+        const [a] = joinAll(game, players);
+        game.step(ARENA_ROUND_COUNTDOWN + 0.5);
+
+        const walk = (dir: { x: number; y: number }, seconds: number) => {
+            a.touchMoveActive = true;
+            a.touchMoveLen = 1;
+            a.touchMoveDir = v2.copy(dir);
+            for (let i = 0; i < seconds * 10; i++) game.step(0.1);
+            a.touchMoveActive = false;
+        };
+
+        const stairs = game.map.structures.flatMap((s) => s.stairs);
+        expect(stairs.length).toBeGreaterThan(0);
+        for (const stair of stairs) {
+            // a few steps up the stair, then the way down
+            const length = Math.abs(stair.downDir.x) * (stair.collision.max.x - stair.collision.min.x)
+                + Math.abs(stair.downDir.y) * (stair.collision.max.y - stair.collision.min.y);
+            v2.set(a.pos, v2.sub(stair.center, v2.mul(stair.downDir, length / 2 + 2)));
+            a.layer = 0;
+            game.grid.updateObject(a);
+
+            walk(stair.downDir, 2.5);
+            expect(a.layer & 1, `down the stair at ${stair.center.x},${stair.center.y}`).toBe(1);
+            walk(v2.mul(stair.downDir, -1), 2.5);
+            expect(a.layer & 1, `up the stair at ${stair.center.x},${stair.center.y}`).toBe(0);
+        }
     });
 });

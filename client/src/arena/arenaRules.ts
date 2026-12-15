@@ -11,6 +11,7 @@ import type { Player } from "../../../server/src/game/objects/player.ts";
 import type { MapDefKey } from "../../../shared/defs/mapDefs.ts";
 import { GameObjectDefs } from "../../../shared/defs/register.ts";
 import { GameConfig, GasMode } from "../../../shared/gameConfig.ts";
+import { ArenaMaps } from "./arenaMaps.ts";
 import {
     ARENA_ROUNDS_TO_WIN,
     type ArenaKit,
@@ -96,8 +97,12 @@ export interface ArenaRules {
     /** players per team, 1 makes every player its own team */
     teamSize: number;
     teamCount: number;
-    /** map of `shared/defs/mapDefs.ts`; its size follows the team size */
-    mapName: MapDefKey;
+    /**
+     * Maps of `shared/defs/mapDefs.ts` the mode accepts, the host picks one in the lobby and the
+     * first one is the default. On the `arena` map the size follows the team size. A map with
+     * spawn points (see `arenaMaps.ts`) needs one for each player of a team.
+     */
+    maps: MapDefKey[];
     /** whether the gas starts closing when the round starts (stages come from the map) */
     gas: boolean;
     /** match score: rounds a team needs to win to take the match */
@@ -335,7 +340,7 @@ function classicRules(mode: ArenaMode): ArenaRules {
         id: mode,
         teamSize: ArenaModeTeamSize[mode],
         teamCount: ArenaModeTeamCount[mode],
-        mapName: "arena",
+        maps: ["arena"],
         gas: true,
         roundsToWin: ARENA_ROUNDS_TO_WIN,
         respawn: { type: "none" },
@@ -354,6 +359,7 @@ function augmentRules(mode: ArenaMode): ArenaRules {
 function deathmatchRules(mode: ArenaMode): ArenaRules {
     return {
         ...classicRules(mode),
+        maps: ["arena", "rua_sem_saida"],
         gas: false,
         roundsToWin: 1,
         respawn: { type: "timed", delay: DEATHMATCH_RESPAWN_DELAY },
@@ -387,7 +393,22 @@ function gungameRules(): ArenaRules {
     };
 }
 
-/** The modes the lobby offers. A new mode adds its entry here and its id to `ArenaMode` */
+/**
+ * Development only (`?arenaMap=<id>`, see `ArenaUi.openTraining`): walk a map alone or with bots,
+ * to see it. Deathmatch without a score: nobody wins, the dead come back after 3 s, on any map.
+ */
+function trainingRules(): ArenaRules {
+    return {
+        ...deathmatchRules("training"),
+        maps: Object.keys(ArenaMaps) as MapDefKey[],
+        killsToWin: undefined,
+        timeLimit: undefined,
+        overtime: undefined,
+        victory: () => undefined,
+    };
+}
+
+/** The modes the lobby offers (and `training`, not offered). A new mode adds its entry here and its id to `ArenaMode` */
 export const ArenaModeRules: Record<ArenaMode, ArenaRules> = {
     "1v1": classicRules("1v1"),
     "2v2": classicRules("2v2"),
@@ -403,6 +424,8 @@ export const ArenaModeRules: Record<ArenaMode, ArenaRules> = {
     // the classic 1v1 and 2v2 with an augment to choose between the rounds
     "aug1v1": augmentRules("aug1v1"),
     "aug2v2": augmentRules("aug2v2"),
+    // development only
+    "training": trainingRules(),
 };
 
 export function getArenaRules(mode: ArenaMode): ArenaRules {

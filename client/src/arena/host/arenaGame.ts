@@ -2,11 +2,13 @@ import { Game, type JoinTokenData } from "../../../../server/src/game/game.ts";
 import type { Group } from "../../../../server/src/game/group.ts";
 import type { DamageParams } from "../../../../server/src/game/objects/gameObject.ts";
 import type { Player } from "../../../../server/src/game/objects/player.ts";
+import type { MapDefKey } from "../../../../shared/defs/mapDefs.ts";
 import { GameObjectDefs } from "../../../../shared/defs/register.ts";
 import { GameConfig, TeamMode } from "../../../../shared/gameConfig.ts";
 import { util } from "../../../../shared/utils/util.ts";
 import { v2, type Vec2 } from "../../../../shared/utils/v2.ts";
 import { botProfileOf } from "../arenaBots.ts";
+import { ArenaMaps, freeSpotNear } from "../arenaMaps.ts";
 import type { ArenaOvertime, ArenaRoundView, ArenaRules } from "../arenaRules.ts";
 import { ARENA_ROUND_COUNTDOWN, type ArenaRoundPlayer, type ArenaRoundResult, type ArenaTeam } from "../arenaTypes.ts";
 import { updateAugments } from "../augmentEffects.ts";
@@ -23,6 +25,14 @@ const JOIN_TIMEOUT = 15;
 
 /** Random points tried to find where a player respawns */
 const RESPAWN_TRIES = 200;
+
+/** A spawn point of the map is taken when a living player stands closer than this */
+const SPAWN_CROWD = 4;
+
+/** The map the match asked for when the mode accepts it, else the first map of the mode */
+function pickMap(rules: ArenaRules, map: MapDefKey | undefined) {
+    return map && rules.maps.includes(map) ? map : rules.maps[0];
+}
 
 /**
  * A regular survev Game with arena rules:
@@ -42,6 +52,8 @@ export class ArenaGame extends Game {
     private _teamGroups: Array<Group | undefined> = [];
     private _slotByPlayer = new Map<Player, number>();
     private _spawnAngle = Math.random() * Math.PI * 2;
+    /** the spawn points of the map in world positions, empty on a generated map (see `ArenaMapInfo.spawns`) */
+    private _mapSpawns: Array<{ team?: number; pos: Vec2 }>;
 
     private _joinTicker = 0;
     countdown = -1;
@@ -74,11 +86,17 @@ export class ArenaGame extends Game {
         round: number,
         players: ArenaRoundPlayer[],
         readonly onRoundOver: (winner: ArenaRoundResult) => void,
+        /** the map the host picked in the lobby, the first of `rules.maps` when missing or not accepted */
+        map?: MapDefKey,
     ) {
         super(id, {
-            mapName: rules.mapName,
+            mapName: pickMap(rules, map),
             teamMode: teamModeOf(rules.teamSize),
         });
+        this._mapSpawns = (ArenaMaps[this.mapName]?.spawns ?? []).map((s) => ({
+            team: s.team,
+            pos: v2.add(this.map.center, s.pos),
+        }));
         this.arenaPlayers = players;
         this.round = round;
         this.teamCount = rules.teamCount;
@@ -220,8 +238,51 @@ export class ArenaGame extends Game {
         );
     }
 
+    /** Indexes of the map spawn points, the ones of `team` first, then the ones of any team, then the rest */
+    private _spawnTiers(team: ArenaTeam) {
+        const tiers: number[][] = [[], [], []];
+        this._mapSpawns.forEach((s, i) => tiers[s.team === team ? 0 : s.team === undefined ? 1 : 2].push(i));
+        return tiers;
+    }
+
+    /**
+     * The spawn point among `indexes` that is free (see `freeSpotNear`), nobody stands on it and
+     * is the farthest from the living players of other teams, with that distance.
+     * `self` is a player that comes back, it does not count as an enemy or as a crowd.
+     */
+    private _farthestSpawn(indexes: number[], team: ArenaTeam, self?: Player) {
+        const others = this.playerBarn.livingPlayers.filter((p) => p !== self && !p.dead);
+        const enemies = others.filter((p) => {
+            const other = this.getArenaTeam(p);
+            return other !== undefined && other !== team;
+        });
+
+        let best: { spot: Vec2; dist: number } | undefined;
+        // shuffled, so the points that tie (at the start of a round) are not always the same
+        const order = [...indexes];
+        util.shuffleArray(order);
+        for (const i of order) {
+            const spot = freeSpotNear(this._mapSpawns[i].pos, (pos) => this.map.canPlayerSpawn(pos));
+            if (!spot || others.some((p) => v2.distance(p.pos, spot) < SPAWN_CROWD)) continue;
+
+            let dist = Infinity;
+            for (const enemy of enemies) dist = Math.min(dist, v2.distance(enemy.pos, spot));
+            if (!best || dist > best.dist) best = { spot, dist };
+        }
+        return best;
+    }
+
+    /** Where a player starts the round on a map with spawn points: its team's first, then the others */
+    private _findMapStart(team: ArenaTeam): Vec2 | undefined {
+        for (const tier of this._spawnTiers(team)) {
+            const best = this._farthestSpawn(tier, team);
+            if (best) return best.spot;
+        }
+        return undefined;
+    }
+
     private _moveToTeamSpawn(player: Player, team: ArenaTeam) {
-        const pos = this._findTeamSpawn(player, team);
+        const pos = this._findMapStart(team) ?? this._findTeamSpawn(player, team);
         v2.set(player.pos, pos);
         player.layer = 0;
         this.grid.updateObject(player);
@@ -312,6 +373,17 @@ export class ArenaGame extends Game {
      * `minSpawnRad` away from all of them, else the farthest tried.
      */
     private _getRespawnPos(player: Player, team: ArenaTeam): Vec2 {
+        if (this._mapSpawns.length > 0) {
+            // the points of the team and the shared ones, or all of them when an enemy is too close
+            const [own, shared, others] = this._spawnTiers(team);
+            let best = this._farthestSpawn([...own, ...shared], team, player);
+            if (!best || best.dist < GameConfig.player.minSpawnRad) {
+                const any = this._farthestSpawn([...own, ...shared, ...others], team, player);
+                if (any && (!best || any.dist > best.dist)) best = any;
+            }
+            if (best) return best.spot;
+        }
+
         const map = this.map;
         const inset = map.shoreInset + map.grassInset;
         const enemies = this.playerBarn.livingPlayers.filter((p) => this.getArenaTeam(p) !== team);

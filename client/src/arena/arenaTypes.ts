@@ -3,6 +3,7 @@
  * Kept free of DOM / node imports so the worker can import it too.
  */
 
+import type { MapDefKey } from "../../../shared/defs/mapDefs.ts";
 import type { ArenaBotLevel } from "./arenaBots.ts";
 import type { ArenaAugmentView } from "./augments.ts";
 
@@ -15,8 +16,11 @@ export type ArenaMode =
     | "tdm"
     | "gungame"
     | "aug1v1"
-    | "aug2v2";
+    | "aug2v2"
+    /** only for development, see `ArenaModeRules.training`: not in the lobby */
+    | "training";
 
+/** The modes the lobby offers */
 export const ArenaModes: ArenaMode[] = ["1v1", "2v2", "3v3", "1v1v1", "dm", "tdm", "gungame", "aug1v1", "aug2v2"];
 
 /** Name of the mode on the lobby buttons */
@@ -30,6 +34,7 @@ export const ArenaModeLabel: Record<ArenaMode, string> = {
     "gungame": "Gungame",
     "aug1v1": "Augments 1v1",
     "aug2v2": "Augments 2v2",
+    "training": "Training",
 };
 
 /** Players per team (at most, see `arenaStartProblem`) */
@@ -43,6 +48,7 @@ export const ArenaModeTeamSize: Record<ArenaMode, number> = {
     "gungame": 1,
     "aug1v1": 1,
     "aug2v2": 2,
+    "training": 1,
 };
 
 /** Number of teams (sides) in the match */
@@ -56,6 +62,7 @@ export const ArenaModeTeamCount: Record<ArenaMode, number> = {
     "gungame": 4,
     "aug1v1": 2,
     "aug2v2": 2,
+    "training": 4,
 };
 
 /** Max players a room of this mode holds */
@@ -70,6 +77,8 @@ export function arenaModeCapacity(mode: ArenaMode) {
  */
 export function arenaStartProblem(mode: ArenaMode, counts: number[]): string | undefined {
     const size = ArenaModeTeamSize[mode];
+    // training: one player is enough to walk the map
+    if (mode === "training") return counts.some((c) => c > 0) ? undefined : "Training needs 1 player";
     if (mode === "dm" || mode === "gungame") {
         const players = counts.reduce((a, b) => a + b, 0);
         return players >= 2 ? undefined : `${ArenaModeLabel[mode]} needs 2 to 4 players`;
@@ -221,6 +230,8 @@ export interface ArenaScoreboard {
 
 export interface ArenaLobbyState {
     room: string;
+    /** map of the match, one of `ArenaRules.maps` of the mode. The host picks it, everybody sees it */
+    map: MapDefKey;
     /** connection quality of each guest, keyed by peer id (filled by the host) */
     net?: Record<string, ArenaNetInfo>;
     hostPerf?: ArenaHostPerf;
@@ -275,7 +286,7 @@ export interface ArenaRoundPlayer {
 }
 
 export type ToWorkerMsg =
-    | { t: "startRound"; mode: ArenaMode; round: number; players: ArenaRoundPlayer[] }
+    | { t: "startRound"; mode: ArenaMode; map: MapDefKey; round: number; players: ArenaRoundPlayer[] }
     | { t: "open"; connId: number }
     | { t: "msg"; connId: number; data: ArrayBuffer }
     | { t: "close"; connId: number }

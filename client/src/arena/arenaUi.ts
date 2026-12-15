@@ -1,3 +1,4 @@
+import type { MapDefKey } from "../../../shared/defs/mapDefs.ts";
 import { GameObjectDefs } from "../../../shared/defs/register.ts";
 import type { Connection } from "../../../shared/net/connection.ts";
 import {
@@ -8,6 +9,7 @@ import {
     ArenaBotLevels,
     isArenaBotLevel,
 } from "./arenaBots.ts";
+import { arenaMapLabel, ArenaMaps } from "./arenaMaps.ts";
 import { formatNet, NetPathLabels } from "./arenaNetStats.ts";
 import { getArenaRules } from "./arenaRules.ts";
 import { ArenaGuestSession, ArenaHostSession, type ArenaSession } from "./arenaSession.ts";
@@ -265,6 +267,24 @@ export class ArenaUi {
         }, 200);
     }
 
+    /**
+     * Development only (`?arenaMap=<id>&bots=N`): a room of one player that starts at once on the
+     * map, with `bots` bots to fight, to walk a map without anybody else. See `ArenaModeRules.training`.
+     */
+    openTraining(map: string, bots = 0) {
+        if (this.session || !(map in ArenaMaps)) return;
+        this.createMode = "training";
+        this.createSession(true);
+        this.createMode = "1v1";
+        // createSession set it, but TypeScript still thinks it is null from the check above
+        const host = this.session as ArenaSession | null;
+        if (!(host instanceof ArenaHostSession)) return;
+        host.setMap(map as MapDefKey);
+        // every bot in a team of its own, the player is in the first one
+        for (let i = 0; i < Math.min(bots, ARENA_MAX_BOTS); i++) host.addBot(i + 1);
+        host.startMatch();
+    }
+
     /** Joins a room straight away, used by the invite links */
     joinRoom(code: string) {
         const room = code.trim().toUpperCase();
@@ -402,6 +422,9 @@ export class ArenaUi {
             }
             case "mode":
                 host?.setMode(arg as ArenaMode);
+                break;
+            case "map":
+                host?.setMap(arg as MapDefKey);
                 break;
             case "team":
                 this.session?.setTeam(Number(arg));
@@ -694,8 +717,15 @@ export class ArenaUi {
                     state.mode === m ? "sel" : ""
                 }" data-act="mode" data-arg="${m}" ${enabled ? "" : "disabled"}>${ArenaModeLabel[m]}</button>`;
             }).join("");
+            // the host picks among the maps of the mode, the guests see the one picked
+            const maps = getArenaRules(state.mode).maps.map((m) => {
+                return `<button class="arena-btn small ${
+                    state.map === m ? "sel" : ""
+                }" data-act="map" data-arg="${m}" ${isHost ? "" : "disabled"}>${esc(arenaMapLabel(m))}</button>`;
+            }).join("");
             body = `
                 <div class="arena-row"><span>Mode:</span>${modes}</div>
+                <div class="arena-row"><span>Map:</span>${maps}</div>
                 <div class="arena-row">${this.renderKitSelect(state.mode)}</div>`;
             if (isHost) {
                 const levels = ArenaBotLevels.map((l) => {

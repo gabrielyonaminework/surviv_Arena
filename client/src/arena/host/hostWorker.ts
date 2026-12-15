@@ -91,6 +91,7 @@ self.onmessage = (e: MessageEvent<ToWorkerMsg>) => {
                         postScore();
                         post({ t: "roundOver", round, winner });
                     },
+                    msg.map,
                 );
                 game.onSpectatorReady = (token) => {
                     post({ t: "spectatorReady", round, token });

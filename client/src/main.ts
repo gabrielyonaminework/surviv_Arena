@@ -473,6 +473,12 @@ export class Application {
             );
             this.arena.joinRoom(room);
         }
+
+        // development only: ?arenaMap=<id>&bots=N walks a map alone (or with bots), see ArenaUi.openTraining
+        const trainingMap = params.get("arenaMap");
+        if (import.meta.env.DEV && trainingMap) {
+            this.arena.openTraining(trainingMap, Number(params.get("bots")) || 0);
+        }
     }
 
     onResize() {
