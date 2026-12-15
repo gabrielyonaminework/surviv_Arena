@@ -23,6 +23,7 @@ import {
     isArenaKit,
     type ToWorkerMsg,
 } from "./arenaTypes.ts";
+import { type ArenaAugmentView, AugmentDraft } from "./augments.ts";
 
 /**
  * Peer to peer arena session.
@@ -40,6 +41,8 @@ export interface ArenaSessionEvents {
     onLobby(state: ArenaLobbyState, youId: string): void;
     /** the kills / time of the round changed (`session.scoreboard`) */
     onScore(): void;
+    /** the augments or the options of this player changed (`session.augments`) */
+    onAugments(): void;
     onStartRound(createConnection: () => Connection, joinToken: string, round: number): void;
     onClosed(reason: string): void;
     onStatus(text: string): void;
@@ -179,6 +182,8 @@ export abstract class ArenaSession {
     closed = false;
     /** kills and time of the round in progress, only on modes that score by kills */
     scoreboard: ArenaScoreboard | undefined;
+    /** the augments and options of this player only, the host never sends anyone else's */
+    augments: ArenaAugmentView = { picked: [] };
 
     constructor(readonly events: ArenaSessionEvents) {}
 
@@ -204,6 +209,8 @@ export abstract class ArenaSession {
     get connecting(): boolean {
         return false;
     }
+    /** takes one of the augments offered between the rounds */
+    abstract pickAugment(id: string): void;
     abstract close(reason?: string): void;
 }
 
@@ -234,6 +241,8 @@ export class ArenaHostSession extends ArenaSession {
     private peerKits = new Map<string, string>();
     /** kits picked during a match, applied when the next round starts (hidden until then) */
     private nextKits = new Map<string, string>();
+    /** augments of every player, only the host has all of them */
+    private draft = new AugmentDraft();
     private netTimer = 0;
     private perfSamples = 0;
     private perfTickSum = 0;
@@ -349,6 +358,7 @@ export class ArenaHostSession extends ArenaSession {
         if (specIdx !== -1) this.state.spectators.splice(specIdx, 1);
         this.peerKits.delete(peerId);
         this.nextKits.delete(peerId);
+        this.draft.remove(peerId);
         this.broadcastLobby();
     }
 
@@ -437,6 +447,10 @@ export class ArenaHostSession extends ArenaSession {
             case "ready":
                 if (player) player.ready = !!msg.ready;
                 break;
+            case "pickAugment":
+                // the answer goes to this peer only, nobody else is told
+                if (player) this.takeAugment(player.id, String(msg.id));
+                return;
         }
         this.broadcastLobby();
     }
@@ -632,6 +646,9 @@ export class ArenaHostSession extends ArenaSession {
         this.state.round = 0;
         this.state.winner = undefined;
         this.state.lastRoundWinner = undefined;
+        // a new match starts from zero augments
+        this.draft.reset();
+        this.syncAugments();
         this.startRound();
     }
 
@@ -639,6 +656,8 @@ export class ArenaHostSession extends ArenaSession {
         clearTimeout(this.roundTimeout);
         this.postWorker({ t: "stop" });
         this.applyNextKits();
+        this.draft.reset();
+        this.syncAugments();
         this.state.phase = "lobby";
         this.state.score = emptyScore(this.state.mode);
         this.state.round = 0;
@@ -664,11 +683,14 @@ export class ArenaHostSession extends ArenaSession {
         const round = this.state.round;
 
         this.applyNextKits();
+        // who did not choose in time gets one of its options
+        this.draft.autoPick();
         const roundPlayers: ArenaRoundPlayer[] = this.state.players.map((p) => ({
             id: p.id,
             joinToken: randomToken(),
             team: p.team,
             kit: p.kit,
+            ...(this.hasAugments ? { augments: this.draft.pickedBy(p.id) } : {}),
         }));
 
         this.postWorker({
@@ -678,6 +700,7 @@ export class ArenaHostSession extends ArenaSession {
             players: roundPlayers,
         });
 
+        this.syncAugments();
         this.broadcastLobby();
 
         for (const rp of roundPlayers) {
@@ -733,10 +756,50 @@ export class ArenaHostSession extends ArenaSession {
         }
 
         this.state.phase = "intermission";
+        // each player gets its own 3 options, the others are not told
+        if (this.hasAugments) this.draft.offer(this.state.players.map((p) => p.id));
+        this.syncAugments();
         this.broadcastLobby();
+        const seconds = getArenaRules(this.state.mode).intermission ?? ARENA_ROUND_INTERVAL;
         this.roundTimeout = window.setTimeout(() => {
             if (this.state.phase === "intermission") this.startRound();
-        }, ARENA_ROUND_INTERVAL * 1000);
+        }, seconds * 1000);
+    }
+
+    private get hasAugments() {
+        return getArenaRules(this.state.mode).augments === true;
+    }
+
+    /**
+     * Sends each player its own augments and options (`AugmentDraft.view`), one message per
+     * player. Never part of the lobby state, which goes to everybody.
+     */
+    private syncAugments() {
+        if (!this.hasAugments) return;
+        for (const player of this.state.players) {
+            const view = this.draft.view(player.id);
+            if (player.id === this.youId) {
+                this.augments = view;
+                this.events.onAugments();
+                continue;
+            }
+            const peer = this.peers.get(player.id);
+            if (peer) this.sendCtl(peer, { t: "augments", view });
+        }
+    }
+
+    /** a player takes one of its options, in the intermission only */
+    private takeAugment(playerId: string, augmentId: string) {
+        if (!this.hasAugments || this.state.phase !== "intermission") return;
+        if (!this.draft.pick(playerId, augmentId)) return;
+        const view = this.draft.view(playerId);
+        if (playerId === this.youId) {
+            this.augments = view;
+            this.events.onAugments();
+            return;
+        }
+        const peer = this.peers.get(playerId);
+        if (peer) this.sendCtl(peer, { t: "augments", view });
     }
 
     private leadingTeam(): ArenaTeam {
@@ -792,6 +855,10 @@ export class ArenaHostSession extends ArenaSession {
 
     setReady(_ready: boolean) {
         // the host is always ready, it starts the match
+    }
+
+    pickAugment(id: string) {
+        this.takeAugment(this.youId, id);
     }
 
     spectate() {
@@ -944,6 +1011,13 @@ export class ArenaGuestSession extends ArenaSession {
                 this.scoreboard = msg.score;
                 this.events.onScore();
                 break;
+            case "augments":
+                this.augments = {
+                    picked: Array.isArray(msg.view?.picked) ? msg.view.picked.map(String) : [],
+                    ...(Array.isArray(msg.view?.offer) ? { offer: msg.view.offer.map(String) } : {}),
+                };
+                this.events.onAugments();
+                break;
             case "kick":
                 this.close(msg.reason);
                 break;
@@ -983,6 +1057,11 @@ export class ArenaGuestSession extends ArenaSession {
 
     spectate() {
         this.sendCtl({ t: "spectate" });
+    }
+
+    pickAugment(id: string) {
+        // the host answers with the new view, which is what the screen shows
+        this.sendCtl({ t: "pickAugment", id });
     }
 
     close(reason = "") {

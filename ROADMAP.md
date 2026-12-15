@@ -19,6 +19,7 @@ Quando as Issues do GitHub forem ligadas, cada item deste arquivo vira uma issue
 - [x] M1: Deathmatch (2 a 4 jogadores) e Team Deathmatch (2 ou 3 por time) no lobby, uma rodada, 15 abates ou 8 min, renasce em 3 s, 2 s de proteção, sem gás (ver `ARENA.md`), commits 6e3c6931, 8d819e64 e f5432a18
 - [x] M1: overtime quando o Deathmatch ou o Team Deathmatch termina empatado no tempo (só os empatados, sem renascer, gás fecha em cerca de 60 s, último vivo vence, ver `ARENA.md`), commit 78af7522
 - [x] M2: Gungame gradual (12 armas da mais forte até a faca, 1 abate por arma, morrer para arma branca rebaixa 1 nível, equipamento fixo e sem itens no chão, 2 a 4 jogadores, 8 min com overtime, ver `ARENA.md`), commits d62cc1b7, 11af109e e 7f6ed495
+- [x] M3: Augments 1v1 e Augments 2v2: entre as rodadas cada jogador escolhe 1 de 3 melhorias sorteadas só para ele (intervalo de 15 s, sem escolha sorteia uma das 3), 18 augments no catálogo v1 (12 atributos e 6 efeitos), acumulam até o limite de cada um, zeram na partida nova e os adversários não veem (ver `ARENA.md`, `docs/decisions/0008-augments.md` e `docs/design/augments-effects.md`), commits d79b9846 e f3542f17
 - [x] Repo preparado para agentes: `AGENTS.md`, `CONTRIBUTING.md` (fluxo de branches, merge com CI verde e revisão opcional), templates de PR e issue, CI em PR para dev e master, `CODEOWNERS`, `NOTICE.md`, `docs/decisions/` e script das issues, commits 9c410711, 409552df, cc5fade9, 7b3407fd, e999bc96 e 592d4c7a
 - [x] Hospedagem em casa: o IP público é descoberto sozinho (`arenaAutoPublicUrl`) e o link de convite acompanha a troca sem reiniciar a API; a porta 3000 aberta por UPnP é renovada antes de expirar (`arenaUpnp`, desligado por padrão), sem dependência nova (ver `HOSTING.md`, `ARENA.md` e `docs/decisions/0006-home-hosting.md`), commit 87a1e156
 
@@ -124,8 +125,21 @@ Cada abate troca a arma do jogador pela próxima de uma lista; vence quem fizer 
 Entre as rodadas, cada jogador escolhe 1 de 3 melhorias que se acumulam durante a partida.
 
 - Depende de: F2. Pode usar o renascimento (F1), mas também funciona por rodadas, como a Arena atual.
-- Em aberto: catálogo de augments (atributos, armas, habilidades); quando a escolha aparece (entre
-  rodadas, a cada N abates); se os adversários veem os augments escolhidos; raridades.
+- Decidido: a escolha aparece **entre as rodadas**: cada jogador recebe 3 opções sorteadas só para ele,
+  escolhe 1 e a escolha vale na rodada seguinte, somando com as anteriores; uma partida nova zera. Os
+  **adversários não veem** os augments (nem os colegas): as opções e as escolhas ficam no anfitrião e
+  cada jogador recebe só as suas. **Sem raridades.** Catálogo v1 com 18 augments (12 atributos e 6
+  efeitos, em `client/src/arena/augments.ts`, fácil de editar; lista no `ARENA.md`): Thick Skin,
+  Blast Ward, Fleet Foot, Adrenaline Rush, Quick Hands, Field Medic, SMG, Rifle e Shotgun Training,
+  Supply Cache, Grenadier, Regeneration, Vampirism, Frostbite, Incendiary Rounds, Bloodlust, Death
+  Blast e Second Wind. Os efeitos que o motor já tem e as ideias que ficaram para depois estão em
+  `docs/design/augments-effects.md`.
+- Decidido por bom senso: dois modos novos, **Augments 1v1** e **Augments 2v2** (`aug1v1` e
+  `aug2v2`), que são o 1v1 e o 2v2 com `augments: true` em `ArenaRules` (mais simples que um seletor
+  no lobby: os modos clássicos ficam iguais); intervalo de **15 s** (era 6 s) e, se o jogador não
+  escolher a tempo, sai uma das 3 opções ao acaso; o mesmo augment pode repetir até um limite (1 a 3
+  vezes); sem vida máxima maior (o jogo limita a 100), no lugar vieram Thick Skin e Regeneration. Nota
+  `docs/decisions/0008-augments.md`.
 
 ### M4. Arena PvE
 

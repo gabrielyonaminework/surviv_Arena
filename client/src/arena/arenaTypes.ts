@@ -3,9 +3,20 @@
  * Kept free of DOM / node imports so the worker can import it too.
  */
 
-export type ArenaMode = "1v1" | "2v2" | "3v3" | "1v1v1" | "dm" | "tdm" | "gungame";
+import type { ArenaAugmentView } from "./augments.ts";
 
-export const ArenaModes: ArenaMode[] = ["1v1", "2v2", "3v3", "1v1v1", "dm", "tdm", "gungame"];
+export type ArenaMode =
+    | "1v1"
+    | "2v2"
+    | "3v3"
+    | "1v1v1"
+    | "dm"
+    | "tdm"
+    | "gungame"
+    | "aug1v1"
+    | "aug2v2";
+
+export const ArenaModes: ArenaMode[] = ["1v1", "2v2", "3v3", "1v1v1", "dm", "tdm", "gungame", "aug1v1", "aug2v2"];
 
 /** Name of the mode on the lobby buttons */
 export const ArenaModeLabel: Record<ArenaMode, string> = {
@@ -16,6 +27,8 @@ export const ArenaModeLabel: Record<ArenaMode, string> = {
     "dm": "Deathmatch",
     "tdm": "Team Deathmatch",
     "gungame": "Gungame",
+    "aug1v1": "Augments 1v1",
+    "aug2v2": "Augments 2v2",
 };
 
 /** Players per team (at most, see `arenaStartProblem`) */
@@ -27,6 +40,8 @@ export const ArenaModeTeamSize: Record<ArenaMode, number> = {
     "dm": 1,
     "tdm": 3,
     "gungame": 1,
+    "aug1v1": 1,
+    "aug2v2": 2,
 };
 
 /** Number of teams (sides) in the match */
@@ -38,6 +53,8 @@ export const ArenaModeTeamCount: Record<ArenaMode, number> = {
     "dm": 4,
     "tdm": 2,
     "gungame": 4,
+    "aug1v1": 2,
+    "aug2v2": 2,
 };
 
 /** Max players a room of this mode holds */
@@ -227,6 +244,10 @@ export type ArenaCtlMsg =
     | { t: "setKit"; kit: string }
     | { t: "setTeam"; team: ArenaTeam }
     | { t: "ready"; ready: boolean }
+    /** guest -> host: takes one of the augments it is offered (only the host sees it) */
+    | { t: "pickAugment"; id: string }
+    /** host -> one guest: its own augments and options, never sent to anyone else (`AugmentDraft.view`) */
+    | { t: "augments"; view: ArenaAugmentView }
     | { t: "score"; score: ArenaScoreboard }
     /** a player moves to the spectators (in the lobby) */
     | { t: "spectate" }
@@ -242,6 +263,8 @@ export interface ArenaRoundPlayer {
     joinToken: string;
     team: ArenaTeam;
     kit: string;
+    /** augments picked so far (only in the modes with augments), seen by the host and its game only */
+    augments?: string[];
 }
 
 export type ToWorkerMsg =
