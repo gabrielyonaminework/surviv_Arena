@@ -279,7 +279,8 @@ describe("Arena rules", () => {
             expect(rules.victory).toBe(eliminationVictory);
             expect(rules.loadout).toBe(giveArenaKit);
             expect(rules.respawn).toEqual({ type: "none" });
-            expect(rules.maps).toEqual(["arena"]);
+            // the arena stays the default, only the Patio Quadrado is offered besides it (not in the 3v3)
+            expect(rules.maps).toEqual(mode === "3v3" ? ["arena"] : ["arena", "patio_quadrado"]);
             expect(rules.gas).toBe(true);
             expect(rules.roundsToWin).toBe(3);
         }
@@ -1452,6 +1453,28 @@ describe("Arena hand-made maps", () => {
                 expect(v2.distance(b.pos, other.pos)).toBeGreaterThan(4);
             }
         }
+    });
+
+    test("The Patio Quadrado starts every team in its own corner, in the classic modes too", () => {
+        for (const mode of ["1v1", "2v2", "1v1v1", "dm", "gungame"] as const) {
+            const { game, players } = createArena(mode, [], "patio_quadrado");
+            expect(game.mapName, mode).toBe("patio_quadrado");
+            const joined = joinAll(game, players);
+            joined.forEach((p, i) => {
+                const own = ArenaMaps.patio_quadrado!.spawns
+                    .filter((s) => s.team === players[i].team)
+                    .map((s) => v2.add(game.map.center, s.pos));
+                expect(near(own, p.pos), `${mode}, player ${i}`).toBe(true);
+            });
+            for (let i = 0; i < joined.length; i++) {
+                for (let j = i + 1; j < joined.length; j++) {
+                    expect(v2.distance(joined[i].pos, joined[j].pos), mode).toBeGreaterThan(2);
+                }
+            }
+        }
+        // the modes that did not ask for it keep the arena
+        expect(createArena("tdm", [], "patio_quadrado").game.mapName).toBe("arena");
+        expect(createArena("aug1v1", [], "patio_quadrado").game.mapName).toBe("arena");
     });
 
     test("The generated map keeps its way of starting: no spawn points", () => {

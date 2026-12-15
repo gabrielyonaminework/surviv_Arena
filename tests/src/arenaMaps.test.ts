@@ -6,6 +6,7 @@ import { NavGrid } from "../../client/src/arena/host/bots/botNav.ts";
 import type { Game } from "../../server/src/game/game.ts";
 import type { Building } from "../../server/src/game/objects/building.ts";
 import { type MapDefKey, MapDefs } from "../../shared/defs/mapDefs.ts";
+import { rotateLayout } from "../../shared/defs/maps/layoutHelpers.ts";
 import { TeamMode } from "../../shared/gameConfig.ts";
 import { coldet, type Collider } from "../../shared/utils/coldet.ts";
 import { math } from "../../shared/utils/math.ts";
@@ -87,6 +88,26 @@ describe("Arena maps", () => {
             }
             // no river, no lake, no bridge: the plan is the terrain
             expect(def.mapGen.map.rivers.lakes).toEqual([]);
+        });
+
+        test.runIf(info.symmetry)("The layout and the spawn points look the same turned around the center", () => {
+            const turns = 4 / info.symmetry!;
+            const key = (
+                i: { type: string; pos: { x: number; y: number }; ori?: number; layer?: number; scale?: number },
+            ) => // an object on the center itself (a square crate) looks the same in any turn
+            `${i.type}|${i.pos.x}|${i.pos.y}|${i.pos.x === 0 && i.pos.y === 0 ? "-" : (i.ori ?? 0)}|${i.layer ?? 0}|${
+                i.scale ?? 1
+            }`;
+            const seen = layout.map(key).sort();
+            expect(rotateLayout(layout, turns).map(key).sort()).toEqual(seen);
+
+            const points = (list: Array<{ x: number; y: number }>) => list.map((p) => `${p.x}|${p.y}`).sort();
+            const spawnPoints = info.spawns.map((s) => s.pos);
+            const turned = spawnPoints.map((p) => {
+                const r = v2.rotate(p, (turns * Math.PI) / 2);
+                return { x: Math.round(r.x * 1000) / 1000 + 0, y: Math.round(r.y * 1000) / 1000 + 0 };
+            });
+            expect(points(turned)).toEqual(points(spawnPoints));
         });
 
         test("The grass stays inside the beach on every seed (else the whole island is drawn as sand)", () => {

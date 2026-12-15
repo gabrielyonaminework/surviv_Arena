@@ -14,6 +14,7 @@ import { FactionPotato } from "./maps/factionPotatoDefs.ts";
 import { Halloween } from "./maps/halloweenDefs.ts";
 import { MainSpring } from "./maps/mainSpringDefs.ts";
 import { MainSummer } from "./maps/mainSummerDefs.ts";
+import { PatioQuadrado } from "./maps/patioQuadradoDefs.ts";
 import { Potato } from "./maps/potatoDefs.ts";
 import { PotatoSpring } from "./maps/potatoSpringDefs.ts";
 import { RuaSemSaida } from "./maps/ruaSemSaidaDefs.ts";
@@ -63,6 +64,7 @@ const _MapDefs = {
     beach: Beach,
     arena: Arena,
     rua_sem_saida: RuaSemSaida,
+    patio_quadrado: PatioQuadrado,
 
     /* STRIP_FROM_PROD_CLIENT:START */
     test_normal: testNormal,
