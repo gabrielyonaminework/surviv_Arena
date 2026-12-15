@@ -740,6 +740,11 @@ export class ArenaUi {
                 }</span>`
                 : ""
         }</span>`;
+        // the game only hides "Waiting for players..." when the gas starts, a mode without gas
+        // would keep it on screen for the whole round: hide it once the round is running
+        if (!rules.gas && (killBoard(state, board)?.elapsed ?? 0) >= 1) {
+            document.getElementById("ui-waiting-text")?.style.setProperty("display", "none");
+        }
         const teams = scoresByKills(state) ? activeTeams(state) : teamIndexes(state);
         // 2 teams: blue score · round · red score, free for all: round · every score
         const hud = `<div class="arena-hud">${
