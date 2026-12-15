@@ -381,6 +381,7 @@ function gungameRules(): ArenaRules {
     const count = GUNGAME_WEAPONS.length;
     return {
         ...deathmatchRules("gungame"),
+        maps: ["arena", "rua_sem_saida", "patio_quadrado"],
         killsToWin: undefined,
         loadout: giveGungameLoadout,
         levels: {
@@ -410,13 +411,13 @@ function trainingRules(): ArenaRules {
 
 /** The modes the lobby offers (and `training`, not offered). A new mode adds its entry here and its id to `ArenaMode` */
 export const ArenaModeRules: Record<ArenaMode, ArenaRules> = {
-    "1v1": classicRules("1v1"),
-    "2v2": classicRules("2v2"),
+    "1v1": { ...classicRules("1v1"), maps: ["arena", "patio_quadrado"] },
+    "2v2": { ...classicRules("2v2"), maps: ["arena", "patio_quadrado"] },
     "3v3": classicRules("3v3"),
     // free for all, every player is its own team
-    "1v1v1": classicRules("1v1v1"),
+    "1v1v1": { ...classicRules("1v1v1"), maps: ["arena", "patio_quadrado"] },
     // free for all with respawn, every player is its own team
-    "dm": deathmatchRules("dm"),
+    "dm": { ...deathmatchRules("dm"), maps: ["arena", "rua_sem_saida", "patio_quadrado"] },
     // two teams with respawn, the kills of the team add up
     "tdm": deathmatchRules("tdm"),
     // free for all with respawn where every kill swaps the weapon, the knife kill wins
