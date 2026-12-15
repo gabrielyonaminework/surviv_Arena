@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
     type ArenaRules,
+    DEATHMATCH_OVERTIME_GAS,
     DEATHMATCH_TIME_LIMIT,
     eliminationVictory,
     getArenaRules,
@@ -734,15 +735,11 @@ describe("Deathmatch modes", () => {
         expect(results).toEqual([1]);
     });
 
-    test("A tie when the time is up is a draw", () => {
-        const empty = start("dm");
-        empty.game.step(DEATHMATCH_TIME_LIMIT - empty.game.startedTime + 1);
-        expect(empty.results).toEqual([-1]);
-
-        const { game, results, joined } = start("dm");
-        const [a, b] = joined;
-        slay(b, a);
-        slay(a, b);
+    test("A tie when the time is up is a draw on a rule without overtime", () => {
+        const noOvertime: ArenaRules = { ...getArenaRules("dm"), overtime: undefined };
+        const { game, players, results } = createArena(noOvertime);
+        joinAll(game, players);
+        game.step(ARENA_ROUND_COUNTDOWN + 0.1);
         game.step(DEATHMATCH_TIME_LIMIT - game.startedTime + 1);
         expect(game.over).toBe(true);
         expect(results).toEqual([-1]);
@@ -835,4 +832,295 @@ describe("Deathmatch modes", () => {
             source,
         });
     }
+});
+
+describe("Deathmatch overtime", () => {
+    const { respawn, spawnProtection } = getArenaRules("dm");
+    const DELAY = respawn.type === "timed" ? respawn.delay : 0;
+
+    function start(mode: "dm" | "tdm", rules?: ArenaRules) {
+        const arena = createArena(rules ?? mode);
+        const joined = joinAll(arena.game, arena.players);
+        arena.game.step(ARENA_ROUND_COUNTDOWN + 0.1);
+        expect(arena.game.started).toBe(true);
+        return { ...arena, joined };
+    }
+
+    /** kills a player (through the downed state on teams) without waiting for it to come back */
+    function slay(victim: Player, killer: Player) {
+        for (let i = 0; i < 200 && !victim.dead; i++) {
+            victim.damage({
+                amount: 999,
+                damageType: GameConfig.DamageType.Player,
+                dir: v2.randomUnit(),
+                source: killer,
+            });
+            victim.game.step(0.1);
+        }
+        expect(victim.dead).toBe(true);
+    }
+
+    function toTimeLimit(game: ArenaGame) {
+        game.step(DEATHMATCH_TIME_LIMIT - game.startedTime + 0.5);
+    }
+
+    function gameOverMsgs(player: Player) {
+        return player.client.msgsToSend.filter((m) => m.type === net.MsgType.GameOver).length;
+    }
+
+    test("Only the deathmatch modes have an overtime, with a gas of about 60 seconds", () => {
+        for (const mode of ["dm", "tdm"] as const) {
+            expect(getArenaRules(mode).overtime?.gasStages).toBe(DEATHMATCH_OVERTIME_GAS);
+        }
+        for (const mode of ["1v1", "2v2", "3v3", "1v1v1"] as const) {
+            expect(getArenaRules(mode).overtime).toBeUndefined();
+        }
+        const total = DEATHMATCH_OVERTIME_GAS.reduce((sum, stage) => sum + stage.duration, 0);
+        expect(total).toBe(60);
+        expect(DEATHMATCH_OVERTIME_GAS.at(-1)!.rad).toBe(0);
+    });
+
+    test("Kills victory: a tie at the top asks for the overtime of the tied teams, then only surviving counts", () => {
+        const rule = killsVictory(15, 480, true);
+        expect(rule({ aliveTeams: [], kills: [5, 5, 2], elapsed: 480 })).toEqual({ overtime: [0, 1] });
+        expect(rule({ aliveTeams: [], kills: [0, 0], elapsed: 480 })).toEqual({ overtime: [0, 1] });
+        // no tie, or not the time yet: as before
+        expect(rule({ aliveTeams: [], kills: [4, 6, 2], elapsed: 480 })).toBe(1);
+        expect(rule({ aliveTeams: [], kills: [5, 5], elapsed: 479 })).toBeUndefined();
+        // in the overtime the kills decide nothing, the last team alive wins
+        const view = { kills: [1, 99, 2], elapsed: 500, overtime: [0, 2] };
+        expect(rule({ ...view, aliveTeams: [0, 2] })).toBeUndefined();
+        expect(rule({ ...view, aliveTeams: [2] })).toBe(2);
+        expect(rule({ ...view, aliveTeams: [] })).toBe(-1);
+    });
+
+    test("A tie when the time is up starts the overtime instead of ending the round", () => {
+        const { game, results, joined } = start("dm");
+        toTimeLimit(game);
+
+        expect(game.overtime).toBe(true);
+        expect(game.over).toBe(false);
+        expect(results).toEqual([]);
+        // 0 - 0: everybody is tied and stays, alive, with the loadout
+        expect(game.roundView().overtime).toEqual([0, 1, 2, 3]);
+        for (const player of joined) {
+            expect(player.dead).toBe(false);
+            expect(player.health).toBe(GameConfig.player.health);
+            expect(player.weapons[0].type).toBe("ak47");
+        }
+    });
+
+    test("Only the tied players stay: the others leave the round and watch it, without the end screen", () => {
+        const { game, results, joined } = start("dm");
+        const [a, b, c, d] = joined;
+        // a and b are tied on top, c and d are behind
+        a.kills = 2;
+        b.kills = 2;
+        c.kills = 1;
+        toTimeLimit(game);
+
+        expect(game.overtime).toBe(true);
+        expect(game.roundView().overtime).toEqual([0, 1]);
+        expect(a.dead).toBe(false);
+        expect(b.dead).toBe(false);
+        expect(game.over).toBe(false);
+        expect(results).toEqual([]);
+
+        // c and d are out for good, nobody sends them to the game over screen
+        for (const out of [c, d]) {
+            expect(out.dead).toBe(true);
+            expect(game.playerBarn.livingPlayers).not.toContain(out);
+            game.step(DELAY + 5);
+            expect(out.dead).toBe(true);
+            expect(out.sentGameOverMsg).toBe(false);
+            expect(gameOverMsgs(out)).toBe(0);
+            // ...and they follow one of the two that still fight
+            expect([a, b]).toContain(out.client.spectating);
+        }
+        expect(game.over).toBe(false);
+    });
+
+    test("The tied that were waiting to come back return once, with full health and the loadout", () => {
+        const { game, joined } = start("dm");
+        const [a, b] = joined;
+        // everybody is tied on 0 - 0. a dies (no kill for anybody) a moment before the time is up
+        game.step(DEATHMATCH_TIME_LIMIT - game.startedTime - 1);
+        a.damage({ amount: 999, damageType: GameConfig.DamageType.Gas, dir: v2.randomUnit() });
+        game.step(0.2);
+        expect(a.dead).toBe(true);
+        // b is alive but hurt and out of ammo
+        b.health = 7;
+        b.weapons[0].ammo = 0;
+        game.step(1);
+
+        expect(game.overtime).toBe(true);
+        expect(game.roundView().overtime).toEqual([0, 1, 2, 3]);
+        expect(a.dead).toBe(false);
+        expect(a.health).toBe(GameConfig.player.health);
+        expect(a.weapons[0].type).toBe("ak47");
+        expect(b.health).toBe(GameConfig.player.health);
+        expect(b.weapons[0].ammo).toBeGreaterThan(0);
+        // the pending respawn is gone: it does not come back a second time
+        game.step(DELAY + 1);
+        expect(game.playerBarn.livingPlayers.filter((p) => p === a).length).toBe(1);
+    });
+
+    test("A waiting player that is not tied does not come back", () => {
+        const { game, joined } = start("dm");
+        const [a, b, c, d] = joined;
+        a.kills = 1;
+        b.kills = 1;
+        // c dies right before the end of the time, with the respawn pending
+        game.step(DEATHMATCH_TIME_LIMIT - game.startedTime - 1);
+        c.damage({ amount: 999, damageType: GameConfig.DamageType.Gas, dir: v2.randomUnit() });
+        game.step(0.2);
+        expect(c.dead).toBe(true);
+        game.step(1);
+
+        expect(game.roundView().overtime).toEqual([0, 1]);
+        game.step(DELAY + 3);
+        expect(c.dead).toBe(true);
+        expect(d.dead).toBe(true);
+        expect(game.playerBarn.livingPlayers).not.toContain(c);
+        expect(gameOverMsgs(c)).toBe(0);
+    });
+
+    test("Nobody respawns in the overtime", () => {
+        const { game, joined } = start("dm");
+        const [a, b] = joined;
+        toTimeLimit(game);
+        expect(game.overtime).toBe(true);
+
+        slay(b, a);
+        game.step(DELAY + spawnProtection + 5);
+        expect(b.dead).toBe(true);
+        expect(game.playerBarn.livingPlayers).not.toContain(b);
+        expect(b.sentGameOverMsg).toBe(false);
+        // c and d still fight
+        expect(game.over).toBe(false);
+    });
+
+    test("The gas starts closing with the overtime, the map has none before it", () => {
+        const { game, joined } = start("dm");
+        game.step(60);
+        expect(game.gas.mode).toBe(GasMode.Inactive);
+        toTimeLimit(game);
+
+        // the first stage only shows the next circle
+        const first = DEATHMATCH_OVERTIME_GAS[0];
+        expect(game.gas.mode).toBe(GasMode.Waiting);
+        expect(game.gas.damage).toBe(first.damage);
+        expect(game.gas.radNew).toBeCloseTo(first.rad * game.gas.mapSize);
+        const wide = game.gas.currentRad;
+
+        game.step(first.duration + 5);
+        expect(game.gas.mode).toBe(GasMode.Moving);
+        expect(game.gas.currentRad).toBeLessThan(wide);
+
+        // the gas goes on to the last circle (the players are kept alive so the round goes on)
+        const circle = DEATHMATCH_OVERTIME_GAS[2].rad * game.gas.mapSize;
+        for (let i = 0; i < 9; i++) {
+            game.step(5);
+            for (const player of joined) player.health = GameConfig.player.health;
+        }
+        expect(game.over).toBe(false);
+        expect(game.gas.currentRad).toBeLessThanOrEqual(circle + 0.01);
+    });
+
+    test("The last player alive wins, the kills of the overtime do not decide", () => {
+        const { game, results, joined } = start("dm");
+        const [a, b, c, d] = joined;
+        toTimeLimit(game);
+        expect(game.overtime).toBe(true);
+
+        slay(a, d);
+        slay(b, d);
+        expect(game.over).toBe(false);
+        slay(c, d);
+        expect(game.over).toBe(true);
+        expect(results).toEqual([3]);
+    });
+
+    test("The kills of the overtime do not decide: the last one alive wins even with fewer kills", () => {
+        const { game, results, joined } = start("dm");
+        const [a, b, c, d] = joined;
+        a.kills = 5;
+        b.kills = 5;
+        toTimeLimit(game);
+        expect(game.roundView().overtime).toEqual([0, 1]);
+
+        // b gets ahead on kills, a stays alive
+        b.kills = 9;
+        slay(b, c);
+        expect(d.dead).toBe(true);
+        expect(game.over).toBe(true);
+        expect(game.roundView().kills[1]).toBeGreaterThan(game.roundView().kills[0]);
+        expect(results).toEqual([0]);
+    });
+
+    test("Team Deathmatch: both tied teams fight, the last team alive wins", () => {
+        const { game, results, joined } = start("tdm");
+        const [a1, a2, a3, b1, b2, b3] = joined;
+        toTimeLimit(game);
+
+        expect(game.roundView().overtime).toEqual([0, 1]);
+        for (const player of joined) expect(player.dead).toBe(false);
+
+        slay(b1, a1);
+        slay(b2, a1);
+        expect(game.over).toBe(false);
+        slay(b3, a2);
+        expect(game.over).toBe(true);
+        expect(results).toEqual([0]);
+        expect(a3.dead).toBe(false);
+    });
+
+    test("Team Deathmatch: a team ahead on kills at the time wins the usual way", () => {
+        const { game, results, joined } = start("tdm");
+        const [a1, , , b1] = joined;
+        slay(b1, a1);
+        game.step(DELAY + spawnProtection);
+        toTimeLimit(game);
+        expect(game.overtime).toBe(false);
+        expect(results).toEqual([0]);
+    });
+
+    test("Dying together in the overtime is a draw", () => {
+        const { game, results, joined } = start("dm");
+        const [a, b, c, d] = joined;
+        // c and d have the fewest kills and leave the overtime
+        a.kills = 2;
+        b.kills = 2;
+        toTimeLimit(game);
+        expect(game.roundView().overtime).toEqual([0, 1]);
+        expect(c.dead && d.dead).toBe(true);
+
+        // the circle covers everybody and both are about to die in the same tick of the gas
+        game.gas.currentRad = 0;
+        a.health = 1;
+        b.health = 1;
+        game.step(GameConfig.gas.damageTickRate + 0.5);
+        expect(a.dead).toBe(true);
+        expect(b.dead).toBe(true);
+        expect(game.over).toBe(true);
+        expect(results).toEqual([-1]);
+    });
+
+    test("A rule without an overtime setting keeps the draw", () => {
+        const rules: ArenaRules = { ...getArenaRules("dm"), overtime: undefined };
+        const { game, results } = start("dm", rules);
+        toTimeLimit(game);
+        expect(game.overtime).toBe(false);
+        expect(game.over).toBe(true);
+        expect(results).toEqual([-1]);
+    });
+
+    test("Old modes never start an overtime", () => {
+        const { game, players, results } = createArena("1v1");
+        const [a, b] = joinAll(game, players);
+        game.step(ARENA_ROUND_COUNTDOWN + 0.5);
+        kill(b, a);
+        expect(game.overtime).toBe(false);
+        expect(results).toEqual([0]);
+    });
 });

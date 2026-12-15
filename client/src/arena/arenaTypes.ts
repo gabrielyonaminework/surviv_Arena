@@ -190,6 +190,8 @@ export interface ArenaScoreboard {
     kills: number[];
     /** seconds since the round started, after the countdown */
     elapsed: number;
+    /** the overtime started: the time left is not shown, the last one alive wins */
+    overtime?: boolean;
 }
 
 export interface ArenaLobbyState {
