@@ -8,6 +8,10 @@ import type { Locale } from "./ui/localization.ts";
 
 type AimStyle = "locked" | "anywhere";
 
+/** whose names are drawn above the players' heads */
+export type NameTagMode = "none" | "team" | "all";
+export const nameTagModes: readonly NameTagMode[] = ["none", "team", "all"];
+
 export const debugToolsConfig = {
     enabled: false,
 
@@ -96,6 +100,7 @@ export const BuildingEditorConfig = {
 
 const defaultConfig = {
     anonPlayerNames: false,
+    nameTagMode: "all" as NameTagMode,
     highResTex: true,
     interpolation: true,
     localRotation: false,
@@ -222,6 +227,9 @@ export class ConfigManager {
     checkUpgradeConfig() {
         // validation logic
         this.config.loadout = loadout.validate(this.config.loadout);
+        if (!nameTagModes.includes(this.config.nameTagMode)) {
+            this.config.nameTagMode = defaultConfig.nameTagMode;
+        }
 
         // seem not to be implemeted yet
         // this.get("version");

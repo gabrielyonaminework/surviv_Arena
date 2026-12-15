@@ -11,6 +11,7 @@ critério de pronto. Marque `[x]` ao concluir e anote o commit.
 - [x] Link de convite: clicar no código copia `http://<arenaPublicUrl>/?arena=CODIGO`
 - [x] Espectadores: sala cheia vira espectador, até 4 por sala
 - [x] Troca de kit durante a partida (tecla K), aplicada na próxima rodada e escondida dos outros
+- [x] Q1: nome acima da cabeça com opção nas configurações (ninguém / só do time / todos, padrão todos), commit c2d086f8
 
 ## Fundações
 

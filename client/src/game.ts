@@ -346,6 +346,7 @@ export class Game {
         this.m_camera.m_setInterpEnabled(this.m_config.get("interpolation")!);
         this.m_camera.m_setRotationEnabled(this.m_config.get("localRotation")!);
         this.m_playerBarn.anonPlayerNames = this.m_config.get("anonPlayerNames")!;
+        this.m_playerBarn.nameTagMode = this.m_config.get("nameTagMode")!;
         this.initialized = true;
     }
 
