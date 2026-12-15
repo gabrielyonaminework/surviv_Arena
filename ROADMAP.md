@@ -193,8 +193,11 @@ e um final.
 - Item grande: precisa de desenho próprio antes de começar (mapas, tipos de inimigo, diretor de
   hordas, pontos de salvamento, regras de reanimação e de derrota).
 - Desenho proposto: `docs/design/m5-campaigns.md`, aguardando aprovação.
-- Já existe uma primeira missão, "Supply Run" (modo Story, veja `STORY.md`), feita à parte. Ela não
-  decide nada do desenho acima.
+- Primeira missão (zombie supply run) entrou pelo modo história do Gabriel, PR #15. Cobre uma parte
+  do M5 (modo no lobby, 1 a 4 jogadores, objetivos de chegar e de ficar na zona, zumbis, hordas); faltam
+  mapa em faixa e `mapGen.layout`, checkpoints, diretor de hordas, tanque e especiais, e usar os
+  bots do F3. O quadro do que cobre e do que falta está em `STORY.md` (seção "Relação com o M5"). Ela
+  não decide nada do desenho acima. O M5 **não** está feito.
 
 ## Qualidade de vida
 

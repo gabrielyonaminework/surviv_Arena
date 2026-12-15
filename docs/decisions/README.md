@@ -37,3 +37,4 @@ elas decidem.
 - [0008](0008-augments.md): augments estilo roguelike (1 de 3 entre as rodadas, escondidos dos adversários)
 - [0009](0009-bots.md): bots de jogo na arena (jogador sem cliente, navegação, estados, medidas)
 - [0010](0010-hand-made-maps.md): mapas feitos à mão (`mapGen.layout`), mapas por modo e escolha do anfitrião
+- [0011](0011-story-mode.md): modo história do Gabriel dentro das `ArenaRules`
