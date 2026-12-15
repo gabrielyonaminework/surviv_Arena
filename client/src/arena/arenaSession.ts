@@ -1,6 +1,7 @@
 import type { Connection } from "../../../shared/net/connection.ts";
 import { api } from "../api.ts";
 import { LocalConnection, RtcConnection } from "./arenaConnections.ts";
+import { NET_SAMPLE_MS, NetSampler, registerNetStats, unregisterNetStats } from "./arenaNetStats.ts";
 import {
     ARENA_ROUND_INTERVAL,
     ARENA_ROUNDS_TO_WIN,
@@ -189,6 +190,7 @@ interface HostPeer {
     id: string;
     pc: RTCPeerConnection;
     ctl: RTCDataChannel;
+    net: NetSampler;
 }
 
 export class ArenaHostSession extends ArenaSession {
@@ -201,6 +203,10 @@ export class ArenaHostSession extends ArenaSession {
     private rtcConns = new Map<number, RTCDataChannel>();
     private localConns = new Map<number, LocalConnection>();
     private roundTimeout = 0;
+    private netTimer = 0;
+    private perfSamples = 0;
+    private perfTickSum = 0;
+    private perfMaxTick = 0;
 
     constructor(events: ArenaSessionEvents, name: string, kit: string, mode: ArenaMode) {
         super(events);
@@ -208,6 +214,14 @@ export class ArenaHostSession extends ArenaSession {
         this.state.mode = mode;
         this.state.score = emptyScore(mode);
         this.state.players.push({ id: "host", name, team: 0, kit, ready: true });
+        this.state.net = {};
+
+        this.netTimer = window.setInterval(() => this.sampleNet(), NET_SAMPLE_MS);
+        registerNetStats("host", () => ({
+            hostTickAvgMs: this.perfSamples ? +(this.perfTickSum / this.perfSamples).toFixed(2) : null,
+            hostTickMaxMs: +this.perfMaxTick.toFixed(2),
+            hostTps: this.state.hostPerf ? Math.round(this.state.hostPerf.tps) : null,
+        }));
 
         this.worker = new Worker(new URL("./host/hostWorker.ts", import.meta.url), {
             type: "module",
@@ -262,7 +276,8 @@ export class ArenaHostSession extends ArenaSession {
     private async addPeer(peerId: string) {
         const pc = new RTCPeerConnection({ iceServers: getIceServers() });
         const ctl = pc.createDataChannel("ctl", { ordered: true });
-        const peer: HostPeer = { id: peerId, pc, ctl };
+        const peer: HostPeer = { id: peerId, pc, ctl, net: new NetSampler(pc) };
+        registerNetStats(peerId, () => ({ ...peer.net.summary(), name: this.playerName(peerId) }));
         this.peers.set(peerId, peer);
 
         wirePeerSignaling(pc, this.signal, peerId);
@@ -294,10 +309,31 @@ export class ArenaHostSession extends ArenaSession {
         if (!peer) return;
         this.peers.delete(peerId);
         peer.pc.close();
+        unregisterNetStats(peerId);
+        delete this.state.net?.[peerId];
 
         const idx = this.state.players.findIndex((p) => p.id === peerId);
         if (idx !== -1) this.state.players.splice(idx, 1);
         this.broadcastLobby();
+    }
+
+    private playerName(id: string) {
+        return this.state.players.find((p) => p.id === id)?.name ?? id;
+    }
+
+    /** measures every guest connection and shares the result with the whole room */
+    private async sampleNet() {
+        const net: NonNullable<ArenaLobbyState["net"]> = {};
+        await Promise.all([...this.peers.values()].map(async (peer) => {
+            try {
+                net[peer.id] = await peer.net.sample();
+            } catch (err) {
+                console.warn("Failed to read arena peer stats", err);
+            }
+        }));
+        if (this.closed) return;
+        this.state.net = net;
+        if (this.peers.size > 0 || this.state.phase === "playing") this.broadcastLobby();
     }
 
     private onCtlMsg(peer: HostPeer, msg: ArenaCtlMsg) {
@@ -390,6 +426,13 @@ export class ArenaHostSession extends ArenaSession {
                 }
                 break;
             }
+            case "perf":
+                // shared with the next lobby broadcast (every NET_SAMPLE_MS)
+                this.state.hostPerf = msg.perf;
+                this.perfSamples++;
+                this.perfTickSum += msg.perf.tickMs;
+                this.perfMaxTick = Math.max(this.perfMaxTick, msg.perf.maxTickMs);
+                break;
             case "roundOver":
                 this.onRoundOver(msg.round, msg.winner);
                 break;
@@ -624,7 +667,10 @@ export class ArenaHostSession extends ArenaSession {
         if (this.closed) return;
         this.closed = true;
         clearTimeout(this.roundTimeout);
+        clearInterval(this.netTimer);
+        unregisterNetStats("host");
         for (const peer of this.peers.values()) {
+            unregisterNetStats(peer.id);
             this.sendCtl(peer, { t: "kick", reason: "The host closed the room" });
             peer.pc.close();
         }
@@ -647,6 +693,9 @@ export class ArenaGuestSession extends ArenaSession {
     private pc: RTCPeerConnection;
     private ctl: RTCDataChannel | null = null;
     private connected = false;
+    /** this guest's own view of its connection to the host */
+    readonly net: NetSampler;
+    private netTimer = 0;
 
     constructor(
         events: ArenaSessionEvents,
@@ -658,6 +707,11 @@ export class ArenaGuestSession extends ArenaSession {
         this.state.room = room.toUpperCase();
 
         this.pc = new RTCPeerConnection({ iceServers: getIceServers() });
+        this.net = new NetSampler(this.pc);
+        this.netTimer = window.setInterval(() => {
+            this.net.sample().catch((err) => console.warn("Failed to read arena stats", err));
+        }, NET_SAMPLE_MS);
+        registerNetStats("you", () => this.net.summary());
         this.pc.ondatachannel = (e) => {
             if (e.channel.label === "ctl") this.setupCtl(e.channel);
         };
@@ -770,6 +824,8 @@ export class ArenaGuestSession extends ArenaSession {
     close(reason = "") {
         if (this.closed) return;
         this.closed = true;
+        clearInterval(this.netTimer);
+        unregisterNetStats("you");
         this.signal.close();
         this.pc.close();
         this.events.onClosed(reason);

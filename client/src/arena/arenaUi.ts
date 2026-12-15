@@ -1,4 +1,5 @@
 import type { Connection } from "../../../shared/net/connection.ts";
+import { formatNet, NetPathLabels } from "./arenaNetStats.ts";
 import { ArenaGuestSession, ArenaHostSession, type ArenaSession } from "./arenaSession.ts";
 import {
     ARENA_ROUND_INTERVAL,
@@ -57,6 +58,9 @@ const CSS = `
 #arena-root .arena-hud { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.5); border-radius: 5px; padding: 4px 14px; font-size: 20px; font-weight: bold; display: flex; gap: 12px; align-items: center; white-space: nowrap; }
 #arena-root .arena-hud .you { font-size: 14px; }
 #arena-root .arena-hud .round { color: #ddd; font-size: 14px; font-weight: normal; }
+#arena-root .arena-player .net { color: #8fd18f; font-size: 12px; margin-left: 6px; }
+#arena-root .arena-net { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.4); border-radius: 4px; padding: 2px 10px; font-size: 12px; color: #cfe8cf; white-space: nowrap; }
+#arena-root .arena-net:empty { display: none; }
 #arena-root .arena-banner { position: absolute; bottom: 20%; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.65); border-radius: 6px; padding: 14px 26px; text-align: center; pointer-events: auto; }
 #arena-root .arena-banner .big { font-size: 34px; font-weight: bold; }
 #arena-root .arena-banner .small { font-size: 16px; color: #ccc; margin-top: 4px; }
@@ -120,7 +124,10 @@ export class ArenaUi {
         // don't let the game input handler eat key presses on our inputs
         this.root.addEventListener("keydown", (e) => e.stopPropagation());
 
-        setInterval(() => this.render(), 200);
+        setInterval(() => {
+            this.render();
+            this.updateNet();
+        }, 200);
     }
 
     open() {
@@ -280,7 +287,8 @@ export class ArenaUi {
             countdown,
             this.createMode,
             this.kit,
-            s?.state,
+            // measurements are updated in place by updateNet()
+            s ? { ...s.state, net: undefined, hostPerf: undefined } : undefined,
             s?.youId,
         ]);
         if (!force && key === this.lastRenderKey) return;
@@ -299,6 +307,54 @@ export class ArenaUi {
         } else {
             this.root.innerHTML = this.renderLobby(s, countdown);
         }
+        this.updateNet();
+    }
+
+    /**
+     * Fills the [data-net] spans in place: the measurements change every couple of seconds
+     * and rebuilding the whole lobby for them would close open dropdowns.
+     */
+    private updateNet() {
+        const s = this.session;
+        if (!s) return;
+        const state = s.state;
+        const guestNet = s instanceof ArenaGuestSession ? s.net.info : undefined;
+
+        for (const el of this.root.querySelectorAll<HTMLElement>("[data-net]")) {
+            const id = el.dataset.net!;
+            let text: string;
+            if (id === "hud") {
+                text = this.hudNetText(s);
+            } else if (id === "host") {
+                const perf = state.hostPerf;
+                text = perf ? `host · tick ${perf.tickMs.toFixed(2)} ms` : "host";
+            } else if (id === s.youId && guestNet) {
+                text = formatNet(guestNet);
+            } else {
+                text = formatNet(state.net?.[id]);
+            }
+            if (el.textContent !== text) el.textContent = text;
+        }
+    }
+
+    private hudNetText(s: ArenaSession) {
+        if (s instanceof ArenaGuestSession) {
+            const n = s.net.info;
+            if (n.rtt === null) return "";
+            return `Ping ${n.rtt} ms · ${NetPathLabels[n.path]} · ↓${n.rxKBps} ↑${n.txKBps} kB/s`;
+        }
+        const perf = s.state.hostPerf;
+        const parts = perf
+            ? [`Host tick ${perf.tickMs.toFixed(2)} ms (max ${perf.maxTickMs.toFixed(1)}) · ${
+                Math.round(perf.tps)
+            } tps`]
+            : [];
+        for (const p of s.state.players) {
+            if (p.id === "host") continue;
+            const n = s.state.net?.[p.id];
+            if (n) parts.push(`${p.name} ${formatNet(n)} ↑${n.txKBps} kB/s`);
+        }
+        return parts.join(" | ");
     }
 
     private renderMenu() {
@@ -352,7 +408,8 @@ export class ArenaUi {
                 : "";
             const ready = p.id === "host" ? "HOST" : p.ready ? "✔ READY" : "…";
             return `<div class="arena-player ${p.id === s.youId ? "you" : ""}">
-                <span>${esc(p.name)}<br><span class="kit">${esc(kitName(p.kit))}</span></span>
+                <span>${esc(p.name)}<br><span class="kit">${esc(kitName(p.kit))}</span>
+                    <span class="net" data-net="${esc(p.id)}"></span></span>
                 <span>${ready} ${move}</span>
             </div>`;
         }).join("");
@@ -456,7 +513,7 @@ export class ArenaUi {
         // 2 teams: blue score · round · red score, free for all: round · every score
         const hud = `<div class="arena-hud">${
             teams.length === 2 ? `${score(0)}${round}${score(1)}` : `${round}${teams.map(score).join("")}`
-        }</div>`;
+        }</div><div class="arena-net" data-net="hud"></div>`;
 
         let banner = "";
         if (state.phase === "intermission") {

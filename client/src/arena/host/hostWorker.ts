@@ -110,6 +110,23 @@ self.onmessage = (e: MessageEvent<ToWorkerMsg>) => {
     }
 };
 
+//
+// Loop performance, reported to the main thread so the host can see if it's overloaded
+//
+const PERF_WINDOW_MS = 2000;
+let perfTicks = 0;
+let perfTotalMs = 0;
+let perfMaxMs = 0;
+let perfWindowStart = performance.now();
+
+function measure(fn: () => void) {
+    const start = performance.now();
+    fn();
+    const ms = performance.now() - start;
+    perfTotalMs += ms;
+    perfMaxMs = Math.max(perfMaxMs, ms);
+}
+
 setInterval(() => {
     if (!game) return;
     if (game.stopped) {
@@ -117,9 +134,31 @@ setInterval(() => {
         sockets.clear();
         return;
     }
-    game.update();
+    const g = game;
+    measure(() => g.update());
+    perfTicks++;
 }, 1000 / Config.gameTps);
 
 setInterval(() => {
-    game?.netSync();
+    const g = game;
+    if (g) measure(() => g.netSync());
 }, 1000 / Config.netSyncTps);
+
+setInterval(() => {
+    const now = performance.now();
+    const elapsed = now - perfWindowStart;
+    if (game && perfTicks > 0) {
+        post({
+            t: "perf",
+            perf: {
+                tickMs: perfTotalMs / perfTicks,
+                maxTickMs: perfMaxMs,
+                tps: (perfTicks * 1000) / elapsed,
+            },
+        });
+    }
+    perfTicks = 0;
+    perfTotalMs = 0;
+    perfMaxMs = 0;
+    perfWindowStart = now;
+}, PERF_WINDOW_MS);

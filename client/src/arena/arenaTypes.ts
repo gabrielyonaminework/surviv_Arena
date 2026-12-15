@@ -110,8 +110,34 @@ export interface ArenaPlayerInfo {
     ready: boolean;
 }
 
+/** Network path of a peer connection, from the selected ICE candidate pair */
+export type ArenaNetPath = "lan" | "direct" | "relay" | "unknown";
+
+/** Connection quality of a peer, measured by the host with RTCPeerConnection.getStats() */
+export interface ArenaNetInfo {
+    /** round trip time in ms, null while unknown */
+    rtt: number | null;
+    path: ArenaNetPath;
+    /** kB/s received and sent, from the point of view of whoever measured it */
+    rxKBps: number;
+    txKBps: number;
+}
+
+/** Performance of the host web worker game loop */
+export interface ArenaHostPerf {
+    /** average ms spent on game.update + netSync per tick */
+    tickMs: number;
+    /** slowest tick in the last sample window */
+    maxTickMs: number;
+    /** game updates per second actually achieved */
+    tps: number;
+}
+
 export interface ArenaLobbyState {
     room: string;
+    /** connection quality of each guest, keyed by peer id (filled by the host) */
+    net?: Record<string, ArenaNetInfo>;
+    hostPerf?: ArenaHostPerf;
     mode: ArenaMode;
     players: ArenaPlayerInfo[];
     /** rounds won, one entry per team */
@@ -157,4 +183,5 @@ export type FromWorkerMsg =
     | { t: "send"; connId: number; data: ArrayBuffer }
     | { t: "closeConn"; connId: number; reason?: string }
     | { t: "roundOver"; round: number; winner: ArenaRoundResult }
+    | { t: "perf"; perf: ArenaHostPerf }
     | { t: "error"; message: string };
