@@ -125,8 +125,10 @@ Hoje o jogo só mostra o nome de quem é do seu time (`client/src/objects/player
 
 ## Backlog técnico
 
-- [ ] Ready perdido: quem entra e clica em Ready antes de o canal com o anfitrião abrir fica como
-  "não pronto" (o clique é descartado)
+- [x] Ready perdido: quem entra e clica em Ready antes de o canal com o anfitrião abrir ficava como
+  "não pronto" (o clique era descartado). Decisão: o convidado guarda as mensagens de controle
+  pedidas antes do `open` (a última de cada tipo, na ordem pedida) e as envia depois do `hello`;
+  o botão mostra "connecting..." e guarda o clique. PR #6, commit 84de4753
 - [ ] TURN para redes com NAT restritivo (adiado: hoje só o STUN do Google)
 - [ ] IP residencial muda: hoje é preciso atualizar `arenaPublicUrl` à mão e reiniciar a API
 - [ ] A abertura da porta 3000 por UPnP expira em 12 h: renovar automaticamente enquanto o servidor roda
