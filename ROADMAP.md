@@ -1,0 +1,122 @@
+# Roadmap e backlog
+
+Plano dos modos novos em cima da Arena P2P (ver `ARENA.md`). Cada item tem dependências e um
+critério de pronto. Marque `[x]` ao concluir e anote o commit.
+
+## Feito
+
+- [x] Arena 1v1 · 2v2 · 3v3 e 1v1v1 (free for all), P2P com o anfitrião rodando a partida
+- [x] Medições: ping, caminho (LAN, direta, TURN) e kB/s por jogador; tick do anfitrião; `arenaNetStats()` no console
+- [x] Versão de produção servida pelo Caddy (`Caddyfile`)
+- [x] Link de convite: clicar no código copia `http://<arenaPublicUrl>/?arena=CODIGO`
+- [x] Espectadores: sala cheia vira espectador, até 4 por sala
+- [x] Troca de kit durante a partida (tecla K), aplicada na próxima rodada e escondida dos outros
+
+## Fundações
+
+Os modos novos dependem destas peças. Elas vêm primeiro porque mais de um modo usa cada uma.
+
+### F1. Renascimento dentro da mesma partida
+
+Decisão: o jogador renasce **no mesmo objeto `Player`** (vida, inventário, efeitos e posição
+zerados), sem reconectar. Aceitamos mexer no `Player` do servidor, que é compartilhado com o modo
+normal, porque o modo normal não será usado.
+
+- Critério de pronto: um jogador morto volta a jogar no mesmo `Game`, com o kit escolhido no momento,
+  num ponto de nascimento válido, sem sair da partida; o cliente não mostra a tela de fim de jogo.
+- Usado por: deathmatch, gungame, campanhas, arena PvE.
+- Em aberto: o que acontece com quem está derrubado (knocked) nos modos em equipe; se os itens do
+  morto caem no chão.
+
+### F2. Estrutura de modos
+
+Hoje `ArenaGame` tem as regras fixas (rodadas, vitória por time eliminado, kit no começo da rodada).
+Os modos novos mudam a vitória (abates, objetivo), o placar, o renascimento e o loadout.
+
+- Critério de pronto: um modo novo é criado declarando suas regras (vitória, placar, renascimento,
+  loadout, mapa, gás), sem copiar `ArenaGame`; os modos atuais continuam passando nos testes.
+- Usado por: todos os modos novos.
+
+### F3. Bots
+
+A opção `bot` do servidor só serve para teste de carga, e a pasta `bot/` é um bot do Discord: não há
+IA de jogo. Os bots precisam ser feitos do zero.
+
+- Peças: jogador sem cliente (o `Player` hoje exige um `Client`), navegação pelo mapa desviando de
+  obstáculos, percepção (ver inimigos e itens), mira e tiro com erro ajustável, estados de
+  comportamento (patrulhar, perseguir, atacar, fugir, curar).
+- Os bots rodam no worker do anfitrião: medir o tick (`arenaNetStats()`) com 1, 5 e 20 bots.
+- Critério de pronto: numa sala de arena, o anfitrião adiciona bots num time; eles andam, atiram e
+  morrem; o tick com o número alvo de bots fica abaixo do limite definido.
+- Usado por: arena PvE, campanhas, e para completar times em qualquer modo.
+- Em aberto: quantos bots ao mesmo tempo (as campanhas pedem hordas); níveis de dificuldade.
+
+## Modos
+
+### M1. Deathmatch
+
+Renascimento liberado; vence quem chegar a N abates ou tiver mais abates quando o tempo acabar.
+
+- Depende de: F1, F2.
+- Em aberto: N abates e tempo; tempo para renascer; proteção ao nascer; se o gás fecha; em times ou
+  todos contra todos.
+
+### M2. Gungame gradual
+
+Cada abate troca a arma do jogador pela próxima de uma lista; vence quem fizer o abate com a última.
+
+- Depende de: F1, F2.
+- Em aberto: lista e ordem das armas; quantos abates por nível; se morrer (ou morrer para faca)
+  rebaixa o nível; se o loadout de colete, capacete e cura é fixo.
+
+### M3. Augments estilo roguelike
+
+Entre as rodadas, cada jogador escolhe 1 de 3 melhorias que se acumulam durante a partida.
+
+- Depende de: F2. Pode usar o renascimento (F1), mas também funciona por rodadas, como a Arena atual.
+- Em aberto: catálogo de augments (atributos, armas, habilidades); quando a escolha aparece (entre
+  rodadas, a cada N abates); se os adversários veem os augments escolhidos; raridades.
+
+### M4. Arena PvE
+
+Os jogadores contra bots, em ondas ou rodadas.
+
+- Depende de: F2, F3.
+- Em aberto: ondas crescentes ou rodadas fixas; dificuldade conforme o número de jogadores.
+
+### M5. Campanhas estilo Left 4 Dead
+
+Grupo cooperativo atravessa um mapa até um ponto de chegada, contra hordas de bots, com eventos
+e um final.
+
+- Depende de: F1, F2, F3 (com hordas), mapas novos e um sistema de objetivos.
+- Item grande: precisa de desenho próprio antes de começar (mapas, tipos de inimigo, diretor de
+  hordas, pontos de salvamento, regras de reanimação e de derrota).
+
+## Qualidade de vida
+
+### Q1. Nome acima da cabeça com opção para ligar e desligar
+
+Hoje o jogo só mostra o nome de quem é do seu time (`client/src/objects/player.ts`, `nameText`).
+
+- Critério de pronto: uma opção nas configurações, salva no navegador, escolhe entre ver nomes de
+  ninguém, só do time ou de todos; vale em todos os modos.
+- Depende de: nada. Só mexe no cliente.
+- Em aberto: o padrão de cada modo (por exemplo, todos no free for all).
+
+## Backlog técnico
+
+- [ ] Ready perdido: quem entra e clica em Ready antes de o canal com o anfitrião abrir fica como
+  "não pronto" (o clique é descartado)
+- [ ] TURN para redes com NAT restritivo (adiado: hoje só o STUN do Google)
+- [ ] IP residencial muda: hoje é preciso atualizar `arenaPublicUrl` à mão e reiniciar a API
+- [ ] A abertura da porta 3000 por UPnP expira em 12 h: renovar automaticamente enquanto o servidor roda
+
+## Ordem sugerida
+
+1. Q1, nomes: pequeno e independente, entrega algo visível logo.
+2. F2, estrutura de modos: todos os modos dependem dela.
+3. F1, renascimento, e depois M1 (deathmatch), que é o primeiro modo a usá-lo e serve de teste.
+4. M2 (gungame) e M3 (augments): reaproveitam F1 e F2.
+5. F3, bots, e depois M4 (arena PvE), que é o menor modo com bots.
+6. M5, campanhas: por último, depende de tudo e precisa de desenho próprio.
