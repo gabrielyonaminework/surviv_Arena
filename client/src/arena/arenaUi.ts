@@ -1,5 +1,13 @@
 import { GameObjectDefs } from "../../../shared/defs/register.ts";
 import type { Connection } from "../../../shared/net/connection.ts";
+import {
+    ARENA_DEFAULT_BOT_LEVEL,
+    ARENA_MAX_BOTS,
+    type ArenaBotLevel,
+    ArenaBotLevelLabel,
+    ArenaBotLevels,
+    isArenaBotLevel,
+} from "./arenaBots.ts";
 import { formatNet, NetPathLabels } from "./arenaNetStats.ts";
 import { getArenaRules } from "./arenaRules.ts";
 import { ArenaGuestSession, ArenaHostSession, type ArenaSession } from "./arenaSession.ts";
@@ -9,6 +17,7 @@ import {
     ArenaKits,
     type ArenaLobbyState,
     type ArenaMode,
+    arenaModeCapacity,
     ArenaModeLabel,
     ArenaModes,
     ArenaModeTeamCount,
@@ -221,6 +230,8 @@ export class ArenaUi {
     private createMode: ArenaMode = "1v1";
     /** in game kit picker, a new pick applies on the next round */
     private kitPickerOpen = false;
+    /** level of the bots the host adds next */
+    private botLevel: ArenaBotLevel = ARENA_DEFAULT_BOT_LEVEL;
 
     constructor(readonly app: ArenaAppBridge) {
         const style = document.createElement("style");
@@ -398,6 +409,12 @@ export class ArenaUi {
             case "move":
                 host?.movePlayer(arg, Number(target.dataset.team));
                 break;
+            case "add-bot":
+                host?.addBot(Number(arg), this.botLevel);
+                break;
+            case "remove-bot":
+                host?.removeBot(arg);
+                break;
             case "kit-picker":
                 this.kitPickerOpen = !this.kitPickerOpen;
                 break;
@@ -448,6 +465,9 @@ export class ArenaUi {
         const target = e.target as HTMLSelectElement;
         if (target.id === "arena-kit") {
             this.pickKit(target.value);
+            this.render(true);
+        } else if (target.id === "arena-bot-level" && isArenaBotLevel(target.value)) {
+            this.botLevel = target.value;
             this.render(true);
         }
     }
@@ -600,13 +620,24 @@ export class ArenaUi {
                     TEAM_NAMES[moveTarget]
                 }">⇄</button>`
                 : "";
-            const ready = p.id === "host" ? "HOST" : p.ready ? "✔ READY" : "…";
+            const ready = p.id === "host"
+                ? "HOST"
+                : p.bot
+                ? `BOT · ${ArenaBotLevelLabel[p.bot]}`
+                : p.ready
+                ? "✔ READY"
+                : "…";
+            const remove = isHost && canEdit && p.bot
+                ? `<button class="arena-btn small red" data-act="remove-bot" data-arg="${
+                    esc(p.id)
+                }" title="Remove the bot">✕</button>`
+                : "";
             return `<div class="arena-player ${p.id === s.youId ? "you" : ""}">
                 <span>${esc(p.name)}<br><span class="kit">${
                 getArenaRules(state.mode).levels ? "" : esc(kitName(p.kit))
             }</span>
                     <span class="net" data-net="${esc(p.id)}"></span></span>
-                <span>${ready} ${move}</span>
+                <span>${ready} ${move} ${remove}</span>
             </div>`;
         }).join("");
         for (let i = players.length; i < size; i++) {
@@ -620,10 +651,19 @@ export class ArenaUi {
             ? `<button class="arena-btn small" data-act="team" data-arg="${team}">Join</button>`
             : "";
 
+        // the host fills a free slot with a bot
+        const addBot =
+            isHost && canEdit && players.length < size && state.players.length < arenaModeCapacity(state.mode)
+                && state.players.filter((p) => p.bot).length < ARENA_MAX_BOTS
+                ? `<button class="arena-btn small grey" data-act="add-bot" data-arg="${team}">+ bot</button>`
+                : "";
+
         // the lobby shows rounds won, deathmatch has a single round and shows its kills in the HUD
         const points = scoresByKills(state) ? "" : ` · ${state.score[team] ?? 0}`;
         return `<div class="arena-team" style="border-color:${TEAM_COLORS[team]}">
-            <h3><span style="color:${TEAM_COLORS[team]}">${TEAM_NAMES[team]}${points}</span>${join}</h3>
+            <h3><span style="color:${TEAM_COLORS[team]}">${
+            TEAM_NAMES[team]
+        }${points}</span><span>${addBot} ${join}</span></h3>
             ${rows}
         </div>`;
     }
@@ -658,6 +698,13 @@ export class ArenaUi {
                 <div class="arena-row"><span>Mode:</span>${modes}</div>
                 <div class="arena-row">${this.renderKitSelect(state.mode)}</div>`;
             if (isHost) {
+                const levels = ArenaBotLevels.map((l) => {
+                    return `<option value="${l}" ${l === this.botLevel ? "selected" : ""}>${
+                        ArenaBotLevelLabel[l]
+                    }</option>`;
+                }).join("");
+                body += `<div class="arena-row"><span>Bots:</span>
+                    <select id="arena-bot-level" class="arena-input">${levels}</select></div>`;
                 const can = (s as ArenaHostSession).canStart();
                 actions = `<button class="arena-btn green" data-act="start" ${
                     can === true ? "" : "disabled"
