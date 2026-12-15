@@ -1,5 +1,6 @@
 import type { Connection } from "../../../shared/net/connection.ts";
 import { api } from "../api.ts";
+import { ARENA_DEFAULT_BOT_LEVEL, ARENA_MAX_BOTS, type ArenaBotLevel, isArenaBotLevel } from "./arenaBots.ts";
 import { LocalConnection, RtcConnection } from "./arenaConnections.ts";
 import { ArenaCtlQueue } from "./arenaCtlQueue.ts";
 import { NET_SAMPLE_MS, NetSampler, registerNetStats, unregisterNetStats } from "./arenaNetStats.ts";
@@ -8,6 +9,7 @@ import {
     ARENA_MAX_SPECTATORS,
     ARENA_ROUND_INTERVAL,
     type ArenaCtlMsg,
+    ArenaKits,
     type ArenaLobbyState,
     type ArenaMode,
     arenaModeCapacity,
@@ -630,6 +632,39 @@ export class ArenaHostSession extends ArenaSession {
         this.broadcastLobby();
     }
 
+    get botCount() {
+        return this.state.players.filter((p) => p.bot).length;
+    }
+
+    /** Adds a bot to a team (lobby only, while the room and the team have room and the limit allows it) */
+    addBot(team: ArenaTeam, level: ArenaBotLevel = ARENA_DEFAULT_BOT_LEVEL) {
+        if (this.state.phase !== "lobby" || !this.isValidTeam(team) || !this.teamHasRoom(team)) return;
+        if (this.botCount >= ARENA_MAX_BOTS || !isArenaBotLevel(level)) return;
+        if (this.state.players.length >= arenaModeCapacity(this.state.mode)) return;
+
+        // the first free number, so a removed "Bot 1" is not repeated while "Bot 2" is still there
+        let n = 1;
+        while (this.state.players.some((p) => p.id === `bot-${n}`)) n++;
+        this.state.players.push({
+            id: `bot-${n}`,
+            name: `Bot ${n}`,
+            team,
+            kit: ArenaKits[Math.floor(Math.random() * ArenaKits.length)].id,
+            // bots are always ready
+            ready: true,
+            bot: level,
+        });
+        this.broadcastLobby();
+    }
+
+    removeBot(id: string) {
+        if (this.state.phase !== "lobby") return;
+        const idx = this.state.players.findIndex((p) => p.id === id && p.bot);
+        if (idx === -1) return;
+        this.state.players.splice(idx, 1);
+        this.broadcastLobby();
+    }
+
     canStart(): string | true {
         const problem = arenaStartProblem(this.state.mode, this.teams.map((team) => this.playersInTeam(team)));
         if (problem) return problem;
@@ -664,7 +699,7 @@ export class ArenaHostSession extends ArenaSession {
         this.state.winner = undefined;
         this.scoreboard = undefined;
         for (const p of this.state.players) {
-            if (p.id !== "host") p.ready = false;
+            if (p.id !== "host" && !p.bot) p.ready = false;
         }
         this.broadcastLobby();
     }
@@ -691,6 +726,8 @@ export class ArenaHostSession extends ArenaSession {
             team: p.team,
             kit: p.kit,
             ...(this.hasAugments ? { augments: this.draft.pickedBy(p.id) } : {}),
+            bot: p.bot,
+            name: p.name,
         }));
 
         this.postWorker({
