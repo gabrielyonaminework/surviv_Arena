@@ -21,10 +21,9 @@ Closes #
 
 <!-- Agente/modelo e pessoa. Ex.: Claude Opus 4.7 (joaoevalente97) -->
 
-## Revisado por
+## Revisado por (opcional)
 
-<!-- Agente/modelo revisor (diferente do autor). Ele registra o status `agent-review` no head do PR,
-     como em CONTRIBUTING.md. -->
+<!-- Agente/modelo que revisou por comentário no PR. Recomendado para mudança grande; não bloqueia o merge. -->
 
 ## O que não foi verificado
 

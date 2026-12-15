@@ -59,15 +59,17 @@ confira o que a tela mostra). Escreva no PR o que você rodou e o que não conse
 
 Detalhes em `CONTRIBUTING.md`. Resumo:
 
-- `master` é a produção (o que os amigos jogam). Só recebe PR vindo de `dev`. Cada release ganha a tag `v0.N`.
-- `dev` é a integração. Só recebe PR com CI verde e revisão de outro agente.
+- `master` é a versão estável para jogar. Hoje não há servidor de produção (só servidor local e P2P). Só
+  recebe PR vindo de `dev`. Cada release ganha a tag `v0.N`.
+- `dev` é a integração. Só recebe PR. O único requisito para o merge, em `dev` e em `master`, é o **CI
+  verde**. Não precisa de aprovação.
 - Branch de trabalho: `<pessoa>/<tipo>/<item>`, por exemplo `joao/feat/m2-gungame` ou
   `gabriel/fix/ready-lost`. O tipo é um dos de `COMMIT_FORMAT.md`. Apague a branch depois do merge.
 - Um item = uma issue = um PR (`Closes #N`). Antes de começar, atribua a issue a você. Se já tem
   responsável, pegue outro item.
 - Parta sempre de `origin/dev` e use um `git worktree` por item, para não misturar o trabalho de agentes.
-- Quem escreve o PR **não** o aprova. Outro agente revisa e registra o status `agent-review` (veja
-  `CONTRIBUTING.md`).
+- Depois do CI verde, quem abriu o PR faz o merge (merge commit) e apaga a branch. Revisão por outro
+  agente é opcional (recomendada para mudança grande), por comentário no PR. Veja `CONTRIBUTING.md`.
 - Sincronizar com o survev original: o remoto `upstream` é só leitura (`git fetch upstream`). O que
   vier de lá entra em `dev` por PR, como qualquer outra mudança.
 

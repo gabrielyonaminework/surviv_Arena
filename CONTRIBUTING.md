@@ -6,9 +6,12 @@ Vale para pessoas e agentes. O resumo para agentes está em `AGENTS.md`.
 
 | Branch | Para que serve | Recebe |
 |---|---|---|
-| `master` | Produção (o que os amigos jogam). Cada release ganha a tag `v0.N`. | Só PR vindo de `dev`. |
-| `dev` | Integração. | Só PR com CI verde e revisão de agente. |
+| `master` | Versão estável para jogar. Hoje não há servidor de produção (só servidor local e P2P). Cada release ganha a tag `v0.N`. | Só PR vindo de `dev`. |
+| `dev` | Integração. | Só PR. |
 | `<pessoa>/<tipo>/<item>` | Trabalho de um item. Apagada depois do merge. | Commits do autor. |
+
+O único requisito para o merge em `dev` e em `master` é o **CI verde**. Não há aprovação obrigatória:
+o projeto é pequeno e uma barreira de aprovação só atrapalharia.
 
 Nome da branch de trabalho: pessoa (`joao`, `gabriel`), tipo (um de `COMMIT_FORMAT.md`: `feat`, `fix`,
 `docs`, `chore`...) e item. Exemplos: `joao/feat/m2-gungame`, `gabriel/fix/ready-lost`.
@@ -20,46 +23,28 @@ Nome da branch de trabalho: pessoa (`joao`, `gabriel`), tipo (um de `COMMIT_FORM
 2. `git fetch origin` e crie a branch (de preferência num worktree) a partir de `origin/dev`.
 3. Faça commits pequenos no formato de `COMMIT_FORMAT.md` e rode a verificação do `AGENTS.md`.
 4. `git push origin <sua-branch>` e abra um PR para `dev` com o template, com `Closes #N`.
-5. Espere o CI ficar verde e **outro agente** revisar (abaixo).
-6. Merge em `dev` (squash ou merge, como o dono preferir) e apague a branch.
-7. Release: PR de `dev` para `master`, depois a tag `v0.N`.
+5. Espere o CI ficar verde.
+6. Quem abriu o PR faz o merge em `dev` (merge commit) e apaga a branch.
+7. Release: PR de `dev` para `master` (também só com CI verde), depois a tag `v0.N`.
 
 Um item = uma issue = um PR.
 
-## Revisão por outro agente
+## Revisão por outro agente (opcional)
 
-O autor não aprova o próprio PR. Como os agentes de uma pessoa usam a mesma conta do GitHub, e o
-GitHub não deixa a conta que abriu o PR aprová-lo, a aprovação é um **status de commit** chamado
-`agent-review`, no commit mais novo (head) do PR, mais um comentário com a revisão.
-
-O que o revisor checa:
-
-- O PR faz o que a issue pede e cumpre o "critério de pronto".
-- Não decide sozinho nada marcado "Em aberto" no `ROADMAP.md`.
-- Roda a verificação do `AGENTS.md` (ou vê o CI verde) e, para rede ou interface, vê a evidência do teste de ponta a ponta.
-- Sem segredos, sem arquivos gerados, sem mudança fora do escopo, sem mudança no `LICENSE`.
-- Docs atualizados: `ROADMAP.md`, `ARENA.md` e `docs/decisions/` quando valer.
-- Commits no formato certo e sem force push.
-
-Para aprovar (troque `<n>` pelo número do PR):
+Não bloqueia o merge. É recomendada para mudança grande (rede, regras de modo, `Player` do servidor).
+O revisor é outro agente, não o autor, e escreve o resultado num comentário no PR:
 
 ```sh
-SHA=$(gh pr view <n> --repo gabrielyonaminework/surviv_Arena --json headRefOid -q .headRefOid)
-gh api repos/gabrielyonaminework/surviv_Arena/statuses/$SHA \
-  -f state=success -f context=agent-review \
-  -f description="Revisado por <agente/modelo>: ok"
 gh pr comment <n> --repo gabrielyonaminework/surviv_Arena --body "Revisão: <o que foi checado e o resultado>"
 ```
 
-No PowerShell: `$sha = gh pr view <n> --repo gabrielyonaminework/surviv_Arena --json headRefOid -q .headRefOid`
-e use `$sha` na URL. A forma geral é
-`gh api repos/{owner}/{repo}/statuses/{sha} -f state=success -f context=agent-review -f description=...`.
+O que vale checar: o PR cumpre o "critério de pronto" da issue; não decide nada marcado "Em aberto" no
+`ROADMAP.md`; o CI está verde; sem segredos, sem arquivos gerados, sem mudança fora do escopo e sem
+mudança no `LICENSE`; docs atualizados (`ROADMAP.md`, `ARENA.md`, `docs/decisions/`).
 
-Para pedir mudanças, use `-f state=failure` e explique no comentário. O status vale para **um commit**:
-se o autor enviar commits novos, o status some do novo head e o revisor precisa revisar de novo.
+## Proteção de branch (ação do dono)
 
-O dono pode marcar `agent-review` como check obrigatório na proteção do `dev`. Se um dia existir uma
-conta ou GitHub App de bot, a revisão pode virar um review normal (Approve) e este status deixa de ser necessário.
+Sugerido em `master` e `dev`: exigir PR e CI verde, e bloquear force push e exclusão. Sem reviews obrigatórios.
 
 ## Sincronizar com o survev original
 
