@@ -429,6 +429,14 @@ export class Game {
      * Used by the P2P arena game to give kits and move players to their team spawn
      */
     onPlayerJoined(_player: Player, _joinData: JoinTokenData) {}
+    /**
+     * Asked when a player dies: true if the game brings it back with `Player.respawn`.
+     * Such a player gets no game over message, so the client keeps playing.
+     * Used by the P2P arena modes with respawn
+     */
+    willRespawn(_player: Player): boolean {
+        return false;
+    }
     sendQuestProgress(_userId: string, _progress: Array<{ id: string; delta: number }>) {}
 
     /**

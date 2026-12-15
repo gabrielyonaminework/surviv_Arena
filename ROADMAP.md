@@ -13,6 +13,7 @@ critério de pronto. Marque `[x]` ao concluir e anote o commit.
 - [x] Troca de kit durante a partida (tecla K), aplicada na próxima rodada e escondida dos outros
 - [x] Q1: nome acima da cabeça com opção nas configurações (ninguém / só do time / todos, padrão todos), commit c2d086f8
 - [x] F2: estrutura de modos (`ArenaRules`: vitória, placar, renascimento, loadout, mapa e gás por modo, ver `ARENA.md`), commit 5db97a98
+- [x] F1: renascimento no mesmo `Player` dentro da partida (`respawn: { type: "timed", delay }`, ver `ARENA.md`), commits 9e74974e e 427e49ea
 
 ## Fundações
 
@@ -27,8 +28,8 @@ normal, porque o modo normal não será usado.
 - Critério de pronto: um jogador morto volta a jogar no mesmo `Game`, com o kit escolhido no momento,
   num ponto de nascimento válido, sem sair da partida; o cliente não mostra a tela de fim de jogo.
 - Usado por: deathmatch, gungame, campanhas, arena PvE.
-- Em aberto: o que acontece com quem está derrubado (knocked) nos modos em equipe; se os itens do
-  morto caem no chão.
+- Decidido: quem está derrubado (knocked) pode ser levantado como hoje e só renasce depois de morrer
+  de fato; os itens do morto caem no chão.
 
 ### F2. Estrutura de modos
 

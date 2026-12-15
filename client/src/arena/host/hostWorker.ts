@@ -89,6 +89,10 @@ self.onmessage = (e: MessageEvent<ToWorkerMsg>) => {
                 if (game && game.round === msg.round) game.addSpectator(msg.token);
                 break;
             }
+            case "setKit": {
+                if (game && game.round === msg.round) game.setKit(msg.id, msg.kit);
+                break;
+            }
             case "open": {
                 sockets.set(msg.connId, new WorkerSocket(msg.connId));
                 break;

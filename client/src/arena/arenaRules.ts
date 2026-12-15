@@ -34,10 +34,15 @@ export interface ArenaRoundView {
 }
 
 /**
- * Respawn rule. Only "none" exists today: dead players stay dead until the next round.
- * F1 (respawn inside the same match) adds its types here and reads them in `ArenaGame`.
+ * Respawn rule, read by `ArenaGame`:
+ * - "none": dead players stay dead until the next round
+ * - "timed": a dead player comes back in the same match, in the same `Player`, `delay` seconds
+ *   after dying. It gets `rules.loadout` again, with the kit it has picked at that moment.
+ *   Spawn protection, kills to win and the like belong to the modes that use it.
  */
-export type ArenaRespawn = { type: "none" };
+export type ArenaRespawn =
+    | { type: "none" }
+    | { type: "timed"; delay: number };
 
 export interface ArenaRules {
     id: string;

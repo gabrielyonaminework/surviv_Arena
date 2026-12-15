@@ -199,6 +199,8 @@ export type ToWorkerMsg =
     | { t: "close"; connId: number }
     /** let a spectator watch the current round, answered with spectatorReady */
     | { t: "spectate"; round: number; token: string }
+    /** kit picked during the round, used the next time the player respawns */
+    | { t: "setKit"; round: number; id: string; kit: string }
     | { t: "stop" };
 
 export type FromWorkerMsg =

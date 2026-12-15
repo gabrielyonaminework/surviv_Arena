@@ -86,7 +86,7 @@ interface ArenaRules {
     mapName: MapDefKey; // mapa; o tamanho segue teamSize (3 ou mais = mapa grande)
     gas: boolean; // o gás começa a fechar quando a rodada começa
     roundsToWin: number; // placar da partida: rodadas para vencer
-    respawn: { type: "none" }; // renascimento; só "none" por enquanto (F1 inclui os outros)
+    respawn: { type: "none" } | { type: "timed"; delay: number }; // renascimento (veja abaixo)
     loadout(player, arenaPlayer): void; // o que o jogador recebe ao entrar na rodada
     victory(round: ArenaRoundView): ArenaRoundResult | undefined; // time vencedor, -1 empate
 }
@@ -113,12 +113,49 @@ Limites e ganchos deixados para os próximos itens:
 
 - `victory` só é chamada quando um jogador morre ou sai. Uma vitória por tempo (deathmatch, M1)
   precisa também de uma chamada em `ArenaGame.update`; `ArenaRoundView.elapsed` já existe para isso.
-- `respawn` ainda não é lido pelo `ArenaGame`: o renascimento (F1) deve ler essa regra e reusar
-  `loadout` e o ponto de nascimento do time.
+- O renascimento só tem o tempo de espera. Proteção ao nascer, abates para vencer, gás e o
+  ponto de nascimento por time ficam para o modo que usar (M1), nas regras dele.
 - O placar da partida é por rodadas (`roundsToWin`). Placares por abates ficam na regra `victory`
   (via `kills`) e, para mostrar na tela, no estado do lobby (`ArenaLobbyState.score`).
 - A troca de kit (tecla K) continua valendo na próxima rodada: o `loadout` roda quando o jogador
-  entra na rodada e lê o kit de `ArenaRoundPlayer.kit`.
+  entra na rodada e lê o kit de `ArenaRoundPlayer.kit`. Em modo com renascimento, a troca também
+  vale no próximo renascimento (o anfitrião avisa o worker, `ToWorkerMsg` `setKit`).
+
+### Renascimento (`respawn: { type: "timed", delay }`)
+
+Com `respawn` diferente de `none`, quem morre volta a jogar na mesma partida, `delay` segundos
+depois, **no mesmo objeto `Player` do servidor**, sem reconectar. Nenhum modo do lobby usa isso
+ainda: o `ArenaGame` só reage à regra, e os modos novos (M1, M2) a ligam.
+
+Como funciona:
+
+1. `Player.kill` chama `Game.willRespawn(player)`. O `ArenaGame` responde sim (e agenda a volta)
+   para jogadores da partida que ainda estão conectados, enquanto a rodada não acabou. Esse
+   jogador **não recebe a mensagem de fim de jogo**: o cliente não mostra a tela final e segue
+   controlando o jogador (a câmera fica no corpo até ele voltar).
+2. A morte é a de sempre: os itens caem no chão, o inventário é limpo e o jogador sai de
+   `livingPlayers`, do grupo e da conta de vivos. Por isso quem espera **não conta como vivo**
+   para `eliminationVictory` e para a `victory` em geral.
+3. Quem está **caído** (knocked) nos modos em equipe continua podendo ser levantado, como no modo
+   normal. Só renasce depois de morrer de fato (sangrar até morrer, ser finalizado ou todo o grupo
+   cair).
+4. Passado o `delay`, `ArenaGame` escolhe o ponto, chama `Player.respawn(pos)` e depois
+   `rules.loadout(player, arenaPlayer)` com o kit atual.
+5. `Player.respawn` zera vida (cheia), impulso, ações, efeitos, itens (volta ao que um jogador
+   recebe ao entrar, `giveDefaultItems`), posição e camada, e devolve o jogador aos vivos. Ficam:
+   nome, grupo/time, abates (`kills`, `killedIds`) e dano causado.
+6. Ponto de nascimento: até 200 pontos aleatórios do mapa, sem obstáculo, água ou gás. Vale o
+   primeiro a pelo menos `GameConfig.player.minSpawnRad` (25) de qualquer inimigo vivo; se nenhum
+   serve, o mais distante. Sem ponto algum, usa o ponto do time do início da rodada.
+7. Se a rodada acaba enquanto o jogador espera, ele recebe a mensagem de fim que foi poupada.
+   Quem sai da sala enquanto espera não volta.
+
+Espectadores: quem acompanha um jogador que morreu troca de alvo depois de 2 s se houver outro
+vivo; senão continua nele e o vê voltar.
+
+Limites: não há contagem regressiva na tela do renascimento (o jogador vê o próprio corpo), e
+com um colega esperando para voltar o jogador não é derrubado, morre direto (a regra do grupo
+conta o colega como morto).
 
 ## Rodando localmente
 

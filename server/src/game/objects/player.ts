@@ -759,11 +759,11 @@ export class Player extends BaseGameObject {
     }
 
     /** "backpack00" is no backpack, "backpack03" is the max level backpack */
-    backpack: string;
+    backpack!: string; // set by giveDefaultItems()
     /** "" is no helmet, "helmet03" is the max level helmet */
-    helmet: string;
+    helmet!: string;
     /** "" is no chest, "chest03" is the max level chest */
-    chest: string;
+    chest!: string;
 
     getGearLevel(type: string): number {
         if (!type) {
@@ -1395,12 +1395,6 @@ export class Player extends BaseGameObject {
 
         this.weapons = this.weaponManager.weapons;
 
-        let defaultItems = GameConfig.player.defaultItems;
-
-        if (!this.bot) {
-            defaultItems = this.game.playerBarn.defaultItems;
-        }
-
         // createCircle clones the position
         // so set it manually to link both
         this.collider = collider.createCircle(this.pos, this.rad);
@@ -1409,6 +1403,17 @@ export class Player extends BaseGameObject {
         this.scopeZoomRadius = GameConfig.scopeZoomRadius[this.isMobile ? "mobile" : "desktop"];
 
         this.zoom = this.scopeZoomRadius[this.scope];
+
+        this.giveDefaultItems();
+    }
+
+    /** What every player starts with, from the game config. Also used by `respawn` */
+    private giveDefaultItems(): void {
+        let defaultItems = GameConfig.player.defaultItems;
+
+        if (!this.bot) {
+            defaultItems = this.game.playerBarn.defaultItems;
+        }
 
         function assertType(type: string, category: GameObjectDef["type"], acceptNoItem: boolean) {
             if (!type && acceptNoItem) return;
@@ -2667,7 +2672,9 @@ export class Player extends BaseGameObject {
 
         util.removeFrom(this.game.playerBarn.livingPlayers, this);
 
-        this.game.playerBarn.killedPlayers.push(this);
+        if (!this.game.willRespawn(this)) {
+            this.game.playerBarn.killedPlayers.push(this);
+        }
 
         this.group?.checkPlayers();
 
@@ -3022,6 +3029,130 @@ export class Player extends BaseGameObject {
         this.game.updateData();
 
         this.questManager.flushProgress();
+    }
+
+    /**
+     * Brings a dead player back to the game in the same object, as if it had just joined:
+     * full health, the default items (the game then hands out its loadout), no effects,
+     * standing at `pos`. Its kills, damage and name stay, and so do its group and team.
+     * Whatever it had when it died stays on the ground (`kill` dropped it).
+     * Only the P2P arena modes with respawn call this, see `Game.willRespawn`.
+     */
+    respawn(pos: Vec2): void {
+        if (!this.dead) return;
+        const barn = this.game.playerBarn;
+
+        this.dead = false;
+        this.downed = false;
+        this.downedBy = undefined;
+        this.killedBy = undefined;
+        this.lastDamagedBy = undefined;
+        this.killedIndex = Infinity;
+        this.sentDeathEmote = false;
+        this.sendDeathEmoteTicker = 0;
+
+        this.playerBeingRevived = undefined;
+        this.revivedBy = undefined;
+        this.cancelAction();
+        this.cancelAnim();
+        this.reloadAgain = false;
+
+        // input held while dead must not carry over
+        this.moveLeft = false;
+        this.moveRight = false;
+        this.moveUp = false;
+        this.moveDown = false;
+        this.touchMoveActive = false;
+        this.shootStart = false;
+        this.shootHold = false;
+
+        // effects and timers
+        this.downedDamageTicker = 0;
+        this.bleedTicker = 0;
+        this.wearingPan = false;
+        this.visionObscured = false;
+        this.visionRecoveryTicker = 0;
+        this.healEffect = false;
+        this.healEffectTicker = 0;
+        this.lastStandEffect = false;
+        this.lastStandEffectTicker = 0;
+        this.frozen = false;
+        this.frozenTicker = 0;
+        this.frozenOri = 0;
+        this.frozenType = "";
+        this._hasteTicker = 0;
+        this.hasteType = GameConfig.HasteType.None;
+        this.actionItem = "";
+        this.fatModifier = 0;
+        this.fatTicker = 0;
+        this.viewDistModifier = 0;
+        this.viewDistTicker = 0;
+        this.combatStimsActive = false;
+        this._combatStimsTicker = 0;
+        this.lastBreathActive = false;
+        this._lastBreathTicker = 0;
+        this.bugleTickerActive = false;
+        this._bugleTicker = 0;
+        this.timeInsideGas = 0;
+        this.recoilTicker = 0;
+        this.shotSlowdownTimer = 0;
+        this.freeSwitchTimer = 0;
+        this.mobileDropTicker = 0;
+        this.pickupTicker = 0;
+        this.removeRole();
+        this.mapIndicator = undefined;
+
+        // weapons: kill() emptied the gun and throwable slots and left fists
+        for (const weap of this.weapons) {
+            weap.cooldown = 0;
+            weap.recoilTime = Infinity;
+        }
+        const weaponManager = this.weaponManager;
+        weaponManager.bursts.length = 0;
+        weaponManager.meleeAttacks.length = 0;
+        weaponManager.scheduledReload = false;
+        weaponManager.offHand = false;
+        weaponManager.meleeAnimCooldown = 0;
+        weaponManager.cookTicker = 0;
+        weaponManager.throwableCooldown = 0;
+        weaponManager.setCurWeapIndex(GameConfig.WeaponSlot.Melee, true);
+
+        this.giveDefaultItems();
+        this.setOutfit(this.loadout.outfit);
+        this.recalculateMinBoost();
+
+        this.health = GameConfig.player.health;
+        this.boost = 0;
+        this.lastBoost = 0;
+
+        // position
+        v2.set(this.pos, pos);
+        this.posOld = v2.copy(pos);
+        v2.set(this.vel, v2.create(0, 0));
+        v2.set(this.moveVel, v2.create(0, 0));
+        this.layer = 0;
+        this.aimLayer = 0;
+        this.indoors = false;
+        this.insideZoomRegion = false;
+        this.game.grid.updateObject(this);
+
+        // back among the living
+        if (!barn.livingPlayers.includes(this)) {
+            barn.livingPlayers.push(this);
+            barn.livingPlayers.sort((a, b) => a.teamId - b.teamId);
+        }
+        this.group?.checkPlayers();
+        this.team?.checkPlayers();
+        barn.aliveCountDirty = true;
+
+        this.healthDirty = true;
+        this.boostDirty = true;
+        this.inventoryDirty = true;
+        this.weapsDirty = true;
+        this.zoomDirty = true;
+        this.setGroupStatuses();
+        this.setDirty();
+        this.game.updateData();
     }
 
     getIntersectingBuildings(): Set<string> {
