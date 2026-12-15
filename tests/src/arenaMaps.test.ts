@@ -49,6 +49,21 @@ describe("Arena maps", () => {
         }
     });
 
+    test("The grass stays inside the beach on the generated maps too, at every size they have", () => {
+        for (const id of ["arena", "story"] as const) {
+            const { baseWidth, baseHeight, shoreInset, grassInset, scale, extension } = MapDefs[id].mapGen.map;
+            for (const size of new Set([scale.small, scale.large])) {
+                const width = baseWidth * size + extension;
+                const height = baseHeight * size + extension;
+                for (let seed = 1; seed <= 200; seed++) {
+                    const { shore, grass } = generateTerrain(width, height, shoreInset, grassInset, [], seed * 7919);
+                    const outside = grass.filter((p) => !math.pointInsidePolygon(p, shore));
+                    expect(outside.length, `${id} x${size}, seed ${seed * 7919}`).toBe(0);
+                }
+            }
+        }
+    });
+
     test("A map with spawn points has one for each player of every team of every mode that accepts it", () => {
         for (const mode of ArenaModes) {
             const size = ArenaModeTeamSize[mode];
