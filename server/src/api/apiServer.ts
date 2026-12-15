@@ -88,6 +88,7 @@ export class ApiServer {
             gitRevision: GIT_VERSION,
             captchaEnabled: this.captchaEnabled,
             clientTheme: this.clientTheme,
+            arenaPublicUrl: Config.arenaPublicUrl,
         };
 
         for (const region in this.regions) {

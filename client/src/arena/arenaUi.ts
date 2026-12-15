@@ -19,6 +19,8 @@ import {
  */
 export interface ArenaAppBridge {
     getPlayerName(): string;
+    /** origin used on invite links, eg "http://203.0.113.7:3000" */
+    getInviteOrigin(): string;
     /** true while the game canvas is on screen */
     isInGame(): boolean;
     startRound(createConnection: () => Connection, joinToken: string): void;
@@ -46,6 +48,7 @@ const CSS = `
 #arena-root .arena-btn.sel { outline: 3px solid #ffd54a; }
 #arena-root input.arena-input, #arena-root select.arena-input { flex: 1; padding: 9px 10px; border-radius: 5px; border: none; font-size: 16px; font-family: inherit; background: #eee; color: #222; min-width: 120px; }
 #arena-root .arena-code { font-size: 30px; letter-spacing: 6px; font-weight: bold; text-align: center; background: #000a; border-radius: 5px; padding: 6px; user-select: all; cursor: pointer; }
+#arena-root input.arena-link { width: 100%; box-sizing: border-box; margin-top: 6px; font-size: 13px; text-align: center; background: #222; color: #ddd; }
 #arena-root .arena-teams { display: flex; gap: 10px; margin: 12px 0; }
 #arena-root .arena-team { flex: 1; background: rgba(255,255,255,0.06); border-radius: 5px; padding: 8px; border-top: 4px solid; min-height: 120px; }
 #arena-root .arena-team h3 { margin: 0 0 6px; font-size: 18px; display: flex; justify-content: space-between; align-items: center; }
@@ -71,6 +74,38 @@ function esc(text: string) {
     return text.replace(/[&<>"']/g, (c) => {
         return ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" })[c]!;
     });
+}
+
+/** Query param of the invite links, eg http://host:3000/?arena=ABCDE */
+export const ARENA_INVITE_PARAM = "arena";
+
+/**
+ * Copies to the clipboard. navigator.clipboard only exists on secure contexts (https or
+ * localhost), guests on plain http over the internet fall back to execCommand.
+ */
+async function copyText(text: string): Promise<boolean> {
+    try {
+        if (navigator.clipboard) {
+            await navigator.clipboard.writeText(text);
+            return true;
+        }
+    } catch {
+        // try the fallback
+    }
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    let ok = false;
+    try {
+        ok = document.execCommand("copy");
+    } catch {
+        ok = false;
+    }
+    area.remove();
+    return ok;
 }
 
 function kitName(id: string) {
@@ -130,6 +165,23 @@ export class ArenaUi {
         }, 200);
     }
 
+    /** Joins a room straight away, used by the invite links */
+    joinRoom(code: string) {
+        const room = code.trim().toUpperCase();
+        if (this.session || !/^[A-Z0-9]{4,8}$/.test(room)) return;
+        this.createSession(false, room);
+    }
+
+    inviteLink() {
+        const room = this.session?.state.room;
+        if (!room) return "";
+        const url = new URL(this.app.getInviteOrigin() || window.location.origin);
+        url.pathname = "/";
+        url.search = `?${ARENA_INVITE_PARAM}=${encodeURIComponent(room)}`;
+        url.hash = "";
+        return url.toString();
+    }
+
     open() {
         if (this.session) return;
         this.menuOpen = true;
@@ -153,7 +205,9 @@ export class ArenaUi {
                     // host went back to the lobby, leave the last round game
                     this.app.leaveGame();
                 }
-                this.render(true);
+                // not forced: the host broadcasts the lobby every couple of seconds with fresh
+                // measurements, the render key skips those so open dropdowns stay open
+                this.render();
             },
             onStartRound: (createConnection: () => Connection, joinToken: string) => {
                 this.app.startRound(createConnection, joinToken);
@@ -225,13 +279,25 @@ export class ArenaUi {
                 this.createSession(false, code);
                 break;
             }
-            case "copy-code":
-                navigator.clipboard?.writeText(this.session?.state.room ?? "").catch(() => {});
-                this.status = "Room code copied!";
-                setTimeout(() => {
-                    if (this.status === "Room code copied!") this.status = "";
-                }, 1500);
+            case "select-link":
+                (target as HTMLInputElement).select();
+                // keep the selection, a re-render would replace the input
+                return;
+            case "copy-code": {
+                const link = this.inviteLink();
+                if (!link) break;
+                copyText(link).then((ok) => {
+                    this.status = ok ? "Invite link copied!" : "Copy the link below";
+                    this.render(true);
+                    setTimeout(() => {
+                        if (this.status === "Invite link copied!") {
+                            this.status = "";
+                            this.render(true);
+                        }
+                    }, 2000);
+                });
                 break;
+            }
             case "mode":
                 host?.setMode(arg as ArenaMode);
                 break;
@@ -290,11 +356,15 @@ export class ArenaUi {
             // measurements are updated in place by updateNet()
             s ? { ...s.state, net: undefined, hostPerf: undefined } : undefined,
             s?.youId,
+            // the public url arrives with site_info, which may load after the room is created
+            this.inviteLink(),
         ]);
         if (!force && key === this.lastRenderKey) return;
         // don't rebuild the DOM while the user is typing a room code
         const active = document.activeElement;
-        if (!force && active instanceof HTMLInputElement && this.root.contains(active)) return;
+        if (!force && active instanceof HTMLInputElement && !active.readOnly && this.root.contains(active)) {
+            return;
+        }
         this.lastRenderKey = key;
 
         if (!s) {
@@ -476,8 +546,13 @@ export class ArenaUi {
         }
 
         const roomCode = state.room
-            ? `<div class="arena-code" data-act="copy-code" title="Click to copy">${esc(state.room)}</div>
-               <div class="arena-sub">Share this code with your friends · first to ${ARENA_ROUNDS_TO_WIN} rounds wins</div>`
+            ? `<div class="arena-code" data-act="copy-code" title="Click to copy the invite link">${
+                esc(state.room)
+            }</div>
+               <input class="arena-input arena-link" data-act="select-link" readonly value="${
+                esc(this.inviteLink())
+            }" />
+               <div class="arena-sub">Click the code to copy the invite link · first to ${ARENA_ROUNDS_TO_WIN} rounds wins</div>`
             : "";
 
         return `

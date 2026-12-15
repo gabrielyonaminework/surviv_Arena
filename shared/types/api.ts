@@ -83,6 +83,8 @@ export type FindGameResponse =
     };
 
 export interface SiteInfoRes {
+    /** public address for arena invite links, see ConfigType.arenaPublicUrl */
+    arenaPublicUrl?: string;
     country: string;
     gitRevision: string;
     captchaEnabled: boolean;

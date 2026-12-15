@@ -400,6 +400,13 @@ export interface ConfigType {
          */
         inventory?: Record<string, number>;
     };
+
+    /**
+     * Public address players use to reach this site, eg "http://203.0.113.7:3000".
+     * Used for the arena invite links, so a host playing on localhost still copies a link
+     * that works for friends on the internet. Falls back to the page origin when unset.
+     */
+    arenaPublicUrl?: string;
 }
 
 export type PartialConfig = DeepPartial<ConfigType>;
