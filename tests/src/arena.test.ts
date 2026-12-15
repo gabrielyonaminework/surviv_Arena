@@ -204,9 +204,16 @@ describe("Arena game", () => {
         game.step(ARENA_ROUND_COUNTDOWN);
         expect(game.started).toBe(true);
 
-        a.moveRight = true;
-        game.step(0.5);
-        expect(v2.distance(a.pos, startPos)).toBeGreaterThan(1);
+        // the random fill may put a tree or a rock right in front of the player: try the 4 directions
+        let moved = 0;
+        for (const dir of ["moveRight", "moveLeft", "moveUp", "moveDown"] as const) {
+            a[dir] = true;
+            game.step(0.5);
+            a[dir] = false;
+            moved = Math.max(moved, v2.distance(a.pos, startPos));
+            if (moved > 1) break;
+        }
+        expect(moved).toBeGreaterThan(1);
     });
 
     test("Round ends when a team is eliminated", () => {

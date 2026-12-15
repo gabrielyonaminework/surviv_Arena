@@ -23,7 +23,8 @@ Modos:
   próxima da lista de 12, e vence quem abater com a faca (veja a seção "Gungame" abaixo).
 - **Augments 1v1** e **Augments 2v2**: como o 1v1 e o 2v2, mas entre as rodadas cada jogador escolhe
   1 de 3 melhorias que valem até o fim da partida (veja a seção "Augments" abaixo).
-- **Story (co-op)**: missão cooperativa contra zumbis, de 1 a 4 jogadores (veja [STORY.md](STORY.md)).
+- **Story (co-op)**: missão cooperativa contra zumbis, de 1 a 4 jogadores, sem bots (veja
+  [STORY.md](STORY.md), que também diz o que ela cobre do M5, e `docs/decisions/0011-story-mode.md`).
 
 Regras:
 

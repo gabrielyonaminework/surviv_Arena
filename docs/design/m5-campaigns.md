@@ -1,6 +1,8 @@
 # M5. Campanhas estilo Left 4 Dead: desenho
 
-- Situação: **proposta, aguardando aprovação** (nenhuma linha de código foi escrita).
+- Situação: **proposta, aguardando aprovação**. Uma fatia jogável já existe por outro caminho: o modo
+  história do Gabriel (`STORY.md`, missão "Supply Run"). A seção "Relação com o M5" do `STORY.md`
+  diz o que ela cobre deste desenho e o que falta.
 - Item do roadmap: M5 em `ROADMAP.md`. Depende de F1 (feito), F2 (feito), F3 (bots, em andamento).
 - Como ler: as seções 1 a 9 descrevem a proposta. A seção 10 lista o que **só o usuário decide**;
   cada linha traz a recomendação, mas nada vale até a pessoa responder. Depois da resposta, as
