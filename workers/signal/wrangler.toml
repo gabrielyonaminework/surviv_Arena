@@ -9,8 +9,9 @@ compatibility_date = "2025-09-01"
 
 [vars]
 # Origins that may open a WebSocket here, comma separated. Browsers send the Origin of the page,
-# anything else is refused. Put the address of the hosted client when you deploy.
-ALLOWED_ORIGINS = "http://127.0.0.1:4500,http://localhost:4500"
+# anything else is refused. The hosted client (Cloudflare Pages) is listed first. The match is exact: no wildcard, so the preview
+# deployments of Pages (https://<hash>.surviv-arena.pages.dev) are refused on purpose.
+ALLOWED_ORIGINS = "https://surviv-arena.pages.dev,http://127.0.0.1:4500,http://localhost:4500"
 
 [[durable_objects.bindings]]
 name = "ROOMS"
