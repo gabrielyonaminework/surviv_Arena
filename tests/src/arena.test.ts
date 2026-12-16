@@ -1491,6 +1491,22 @@ describe("Arena hand-made maps", () => {
         for (const p of joined) expect(game.map.canPlayerSpawn(p.pos)).toBe(true);
     });
 
+    test("A player that is moved to its team spawn does not crowd its own new spot", () => {
+        // the player joins on a random point and is then moved: when that point was within the
+        // spawn distance of the team spawn, every try failed and the player started on a bad spot
+        const { game, players } = createArena("dm");
+        const [a] = joinAll(game, players);
+        const arena = game as unknown as {
+            _getTeamSpawnCenter(team: number): { x: number; y: number };
+            _findTeamSpawn(player: Player, team: number): { x: number; y: number };
+        };
+        for (let i = 0; i < 100; i++) {
+            v2.set(a.pos, arena._getTeamSpawnCenter(0));
+            const pos = arena._findTeamSpawn(a, 0);
+            expect(game.map.canPlayerSpawn(pos)).toBe(true);
+        }
+    });
+
     test("Every stair of the map takes a player down to the underground and back up", () => {
         const { game, players } = createArena("dm", [], MAP);
         const [a] = joinAll(game, players);
