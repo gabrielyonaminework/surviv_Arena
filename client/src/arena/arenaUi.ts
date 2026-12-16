@@ -11,7 +11,7 @@ import {
 } from "./arenaBots.ts";
 import { arenaMapLabel, ArenaMaps } from "./arenaMaps.ts";
 import { formatNet, NetPathLabels } from "./arenaNetStats.ts";
-import { getArenaRules, lobbyRules, modeHasAugments } from "./arenaRules.ts";
+import { getArenaRules, intermissionSeconds, lobbyRules, modeHasAugments } from "./arenaRules.ts";
 import { ArenaGuestSession, ArenaHostSession, type ArenaSession } from "./arenaSession.ts";
 import {
     ARENA_MAX_SPECTATORS,
@@ -105,6 +105,12 @@ const CSS = `
 #arena-root .arena-augpick.float { position: absolute; top: 20%; left: 50%; transform: translateX(-50%); width: min(620px, 94vw); box-sizing: border-box; }
 #arena-root .arena-augpick h3 { margin: 0 0 8px; font-size: 20px; color: #ffd54a; }
 #arena-root .arena-augcards { display: flex; gap: 8px; }
+#arena-root .arena-augstrip { position: absolute; bottom: 150px; left: 50%; transform: translateX(-50%); width: min(520px, 92vw); box-sizing: border-box; background: rgba(0,0,0,0.6); border: 1px solid #ffd54a; border-radius: 6px; padding: 6px 8px; text-align: center; pointer-events: auto; }
+#arena-root .arena-augstrip h3 { margin: 0 0 4px; font-size: 14px; color: #ffd54a; font-weight: bold; }
+#arena-root .arena-augstrip .arena-augcard { padding: 4px 4px; }
+#arena-root .arena-augstrip .arena-augcard .aug-name { font-size: 14px; }
+#arena-root .arena-augstrip .arena-augcard .aug-desc { font-size: 11px; line-height: 1.2; }
+#arena-root .arena-augstrip .arena-augcard .aug-kind, #arena-root .arena-augstrip .arena-augcard .aug-have { display: none; }
 #arena-root .arena-augcard { flex: 1 1 0; min-width: 0; box-sizing: border-box; cursor: pointer; border: 2px solid #555; border-radius: 6px; background: rgba(255,255,255,0.08); color: #fff; padding: 8px 6px; font-family: inherit; }
 #arena-root .arena-augcard:hover { border-color: #ffd54a; background: rgba(255,255,255,0.15); }
 #arena-root .arena-augcard .aug-name { font-size: 17px; font-weight: bold; }
@@ -525,7 +531,7 @@ export class ArenaUi {
     render(force = false) {
         const inGame = this.app.isInGame();
         const s = this.session;
-        const interval = s ? lobbyRules(s.state).intermission ?? ARENA_ROUND_INTERVAL : ARENA_ROUND_INTERVAL;
+        const interval = s ? intermissionSeconds(lobbyRules(s.state), s.state.round) : ARENA_ROUND_INTERVAL;
         const countdown = this.intermissionStart
             ? Math.max(0, Math.ceil(interval - (performance.now() - this.intermissionStart) / 1000))
             : 0;
@@ -544,6 +550,7 @@ export class ArenaUi {
             s?.youId,
             s?.scoreboard,
             s?.augments,
+            s ? this.augmentSecondsLeft(s) : undefined,
             // the public url arrives with site_info, which may load after the room is created
             this.inviteLink(),
         ]);
@@ -833,6 +840,10 @@ export class ArenaUi {
             body = s.isSpectator
                 ? `<div class="arena-status">Joining the round as a spectator…</div>`
                 : `<div class="arena-status">Round in progress, wait for the next one…</div>`;
+        } else if (state.phase === "intermission" && state.round === 0) {
+            // the window to choose the first augment, before the match
+            title = "CHOOSE YOUR AUGMENT";
+            body = `<div class="arena-status">The match starts in ${countdown}s</div>`;
         } else if (state.phase === "intermission") {
             title = `ROUND ${state.round} OVER`;
             body = `<div class="arena-status">${this.roundResultText(state)} · next round in ${countdown}s</div>`;
@@ -926,9 +937,16 @@ export class ArenaUi {
      * The augments of this player only: the choice between the rounds (1 of 3 cards) and the list
      * of what it has. Both come from `session.augments`, which the host fills for this player alone.
      */
+    /** seconds left of the choice in the middle of a round (it counts from when the host sent it), undefined: no limit */
+    private augmentSecondsLeft(s: ArenaSession) {
+        const { seconds, offer } = s.augments;
+        if (seconds === undefined || !offer) return undefined;
+        return Math.max(0, Math.ceil(seconds - (performance.now() - s.augmentsAt) / 1000));
+    }
+
     private renderAugments(s: ArenaSession, countdown: number, float: boolean) {
         if (!lobbyRules(s.state).augments || !s.you) return "";
-        const { picked, offer } = s.augments;
+        const { picked, offer, queued } = s.augments;
 
         const counts = new Map<string, number>();
         for (const id of picked) counts.set(id, (counts.get(id) ?? 0) + 1);
@@ -938,7 +956,8 @@ export class ArenaUi {
             }</div>`
             : "";
 
-        if (s.state.phase !== "intermission" || !offer) return list;
+        const phase = s.state.phase;
+        if ((phase !== "intermission" && phase !== "playing") || !offer) return list;
         const cards = offer.map((id) => {
             const def = getAugment(id);
             if (!def) return "";
@@ -950,8 +969,18 @@ export class ArenaUi {
                 ${have > 0 ? `<div class="aug-have">You have ${have} / ${def.max}</div>` : ""}
             </button>`;
         }).join("");
+        if (phase === "playing") {
+            // in the middle of a round: a small strip, the game does not stop. The choice is taken at random
+            // when the time runs out, or stays until it is made when the mode has no limit
+            const left = this.augmentSecondsLeft(s);
+            const more = queued ? ` · ${queued} more waiting` : "";
+            return `<div class="arena-augstrip" role="group" aria-label="Augment ready">
+                <h3>Augment ready${left !== undefined ? ` · ${left}s` : ""}${more}</h3>
+                <div class="arena-augcards">${cards}</div>
+            </div>${list}`;
+        }
         return `<div class="arena-augpick ${float ? "float" : ""}">
-            <h3>Choose an augment · ${countdown}s</h3>
+            <h3>Choose an augment · ${countdown}s${queued ? ` · ${queued} more after this` : ""}</h3>
             <div class="arena-augcards">${cards}</div>
         </div>${list}`;
     }

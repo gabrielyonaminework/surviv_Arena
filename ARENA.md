@@ -312,8 +312,32 @@ aceita augments não mostra a caixa (`modeHasAugments`). O que cada modo faz com
 `loadout` do modo seguido de `applyAugments` e o intervalo de escolha). Sem a opção, ou num modo sem
 suporte, as regras são as do modo como sempre foram.
 
-Hoje aceitam a opção o 1v1, o 2v2, o 3v3 e o 1v1v1, com **1 escolha entre as rodadas**, 15 s para
-escolher (os demais modos e o perfil CAOS entram nos próximos PRs do M3b). Decisões em
+Cada modo diz **quando e quantas** escolhas o jogador tem (`ArenaAugmentRules.triggers`) e o que fica de
+fora do catálogo nele. Valores iniciais, a afinar no playtest:
+
+| Modo | Quando (perfil Normal) | Máx. | Fica de fora ou limitado |
+|---|---|---|---|
+| 1v1, 2v2, 3v3, 1v1v1 | 1 escolha em cada intervalo entre rodadas (15 s) | 4 | nada |
+| Deathmatch | 1 antes da partida (janela de 15 s) e 1 a cada 5 abates do jogador (o 5º e o 10º) | 3 | Grenadier, Supply Cache e Adrenaline Rush com teto 2 (voltam a cada renascimento) |
+| Team Deathmatch | 1 antes da partida e, a cada 4 abates do **time** (4º, 8º e 12º), 1 para cada jogador do time | 4 | os mesmos tetos |
+| Gungame | 1 antes da partida e 1 a cada 4 abates do jogador (o 4º e o 8º) | 3 | SMG, Rifle e Shotgun Training e Death Blast (a arma muda a cada abate), os mesmos tetos; entra o **Gun Training** (+6% de dano com qualquer arma) |
+
+- **Janela antes da partida** (gatilho `start`): a fase `intermission` com a rodada 0, "CHOOSE YOUR AUGMENT".
+  A partida começa quando todos escolheram ou em 15 s (quem não escolhe recebe um dos 3 ao acaso).
+- **Escolha no meio da partida** (`kills`, `deaths`): o jogo não pausa. Aparece uma faixa pequena em baixo
+  ("Augment ready · 20s") com os 3 cartões; passados 20 s sai um ao acaso. Até 2 escolhas ficam na fila, uma
+  terceira decide a mais antiga ao acaso. No overtime nada novo é oferecido e o que estava aberto é decidido.
+- **Como chega ao jogo:** o worker avisa cada abate (`augmentEvent`, só no anfitrião, nunca na rede); a
+  sessão conta (`AugmentDraft.event`), sorteia e manda ao dono a mensagem `augments`; a escolha volta ao
+  worker em `setAugments`, que dá só o augment novo (`grantAugment`) sem reaplicar os outros: o Second Wind
+  não recarrega e o fogo não apaga. Quem está morto recebe a lista no renascimento, pelo `loadout`.
+- **Catálogo por modo:** cada augment pode ter `needs`/`forbids` (capacidades do modo: `respawn`,
+  `noRespawn`, `levels`, `noLoot`, `pve`, `team`) e o modo tem `exclude` (não equilibrado, volta no Caos) e
+  `limits` (teto de níveis). `augmentPool` calcula o catálogo do modo; um teste percorre todos os modos.
+- **Bots** sorteiam ao acaso na hora, sem relógio, em todo gatilho.
+
+Hoje aceitam a opção o 1v1, o 2v2, o 3v3, o 1v1v1, o Deathmatch, o Team Deathmatch e o Gungame (a história e
+o perfil CAOS entram nos próximos PRs do M3b). Decisões em
 `docs/decisions/0008-augments.md` (o catálogo e as regras da v1) e `docs/decisions/0012-augments-option.md`
 (a opção da sala); o desenho completo em `docs/design/augments-modes.md`; o estudo dos efeitos que o
 motor já tem e das ideias que ficaram para depois, em `docs/design/augments-effects.md`.
@@ -350,6 +374,7 @@ nível, e o limite é o de níveis):
 | Adrenaline Rush | começa a rodada com 25 de adrenalina | 3 |
 | Quick Hands | recarrega 15% mais rápido | 3 |
 | Field Medic | usa itens de cura 25% mais rápido | 2 |
+| Gun Training | 6% mais dano com qualquer arma de fogo (só no Gungame, `needs: levels`) | 3 |
 | SMG Training | 10% mais dano com armas de 9mm, .45 e .50 | 3 |
 | Rifle Training | 10% mais dano com armas de 5.56, 7.62 e .308 | 3 |
 | Shotgun Training | 10% mais dano com armas de 12 gauge | 3 |

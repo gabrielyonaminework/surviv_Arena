@@ -36,28 +36,87 @@ export function nextAugmentOption(option: AugmentRoomOption): AugmentRoomOption 
     return AugmentRoomOptions[(AugmentRoomOptions.indexOf(option) + 1) % AugmentRoomOptions.length];
 }
 
-/** When a player is offered a choice of augments */
+/**
+ * When a player is offered a choice of augments (`picks` choices, one after the other). The counters of
+ * `kills` and `deaths` count what happens in the round, `every` is how many it takes for each choice and
+ * `max` how many times the trigger can fire in the match.
+ */
 export type AugmentTrigger =
+    /** before the first round, in a window of `ArenaAugmentRules.chooseSeconds` */
+    | { on: "start"; picks: number }
     /** between the rounds (only on the modes with more than one round) */
-    { on: "intermission"; picks: number };
+    | { on: "intermission"; picks: number }
+    /** every `every` kills against other teams, of the player or of its whole team (each member is offered) */
+    | { on: "kills"; every: number; picks: number; scope: "player" | "team"; max?: number }
+    /** every `every` deaths of the player (helps who is losing) */
+    | { on: "deaths"; every: number; picks: number; max?: number };
+
+/** What a mode has that makes an augment fit it or not (see `AugmentDef.needs` and `forbids`) */
+export type ModeCapability =
+    /** the dead come back in the same match */
+    | "respawn"
+    /** one life per round (or per mission) */
+    | "noRespawn"
+    /** the weapon follows the level of the player (Gungame) */
+    | "levels"
+    /** nothing is picked up or dropped */
+    | "noLoot"
+    /** against zombies or bots on the same side, not against players */
+    | "pve"
+    /** the teams have more than one player */
+    | "team";
 
 /** How a mode runs the augments (`ArenaRules.augments`, already resolved for the profile of the room) */
 export interface ArenaAugmentRules {
     profile: AugmentProfile;
     triggers: AugmentTrigger[];
-    /** seconds to choose, whoever does not gets one of the options at random */
-    chooseSeconds: number;
+    /** seconds of the window before a round, to choose (the `start` and `intermission` triggers) */
+    chooseSeconds?: number;
+    /**
+     * seconds to choose in the middle of a match (`kills` and `deaths`), whoever does not gets one of the
+     * options at random. undefined: the choice stays open until the player makes it
+     */
+    pickSeconds?: number;
+    /** most choices a player can have in a match, whatever the triggers say */
+    maxPicks: number;
+    /** the augments this mode offers: the catalog without what does not fit the mode (`augmentPool`) */
+    pool: AugmentId[];
+    /** lower limit of stacks than the `max` of the augment, in this mode */
+    limits: Partial<Record<AugmentId, number>>;
 }
 
 /** What a mode declares: the rules of the normal profile and what the chaos profile changes */
 export interface ArenaAugmentModeRules {
-    normal: Omit<ArenaAugmentRules, "profile">;
-    chaos?: Partial<Omit<ArenaAugmentRules, "profile">>;
+    normal: Omit<ArenaAugmentRules, "profile" | "pool">;
+    chaos?: Partial<Omit<ArenaAugmentRules, "profile" | "pool">>;
+    /** augments that work in the mode but are not balanced for it, the normal profile leaves them out */
+    exclude?: AugmentId[];
 }
 
-/** The rules a mode runs with in the profile of the room */
-export function resolveAugmentRules(mode: ArenaAugmentModeRules, profile: AugmentProfile): ArenaAugmentRules {
-    return { ...mode.normal, ...(profile === "chaos" ? mode.chaos : undefined), profile };
+/** The augments that fit a mode with these capabilities and this profile, minus the ones left out */
+export function augmentPool(
+    capabilities: readonly ModeCapability[],
+    profile: AugmentProfile,
+    exclude: readonly AugmentId[] = [],
+): AugmentId[] {
+    return AugmentCatalog.filter((def) => {
+        if (def.chaos && profile !== "chaos") return false;
+        if (def.needs?.some((need) => !capabilities.includes(need))) return false;
+        if (def.forbids?.some((no) => capabilities.includes(no))) return false;
+        return !exclude.includes(def.id);
+    }).map((def) => def.id);
+}
+
+/** The rules a mode runs with in the profile of the room, for a mode with these capabilities */
+export function resolveAugmentRules(
+    mode: ArenaAugmentModeRules,
+    profile: AugmentProfile,
+    capabilities: readonly ModeCapability[],
+): ArenaAugmentRules {
+    const rules = { ...mode.normal, ...(profile === "chaos" ? mode.chaos : undefined) };
+    // the soft exclusions are for the normal profile, chaos brings them back
+    const exclude = profile === "chaos" ? [] : mode.exclude;
+    return { ...rules, profile, pool: augmentPool(capabilities, profile, exclude) };
 }
 
 /** Ammo that each weapon family of the "damage" augments uses (see `ammo` of the gun defs) */
@@ -89,6 +148,8 @@ export const AugmentValues = {
     smg_damage: { bonus: 0.1 },
     rifle_damage: { bonus: 0.1 },
     shotgun_damage: { bonus: 0.1 },
+    /** fraction of damage added with any gun, for the Gungame where the weapon changes at every kill */
+    gun_damage: { bonus: 0.06 },
     /** items added to the kit at the start of the round (up to what the backpack holds) */
     supplies: { bandage: 5, healthkit: 1 },
     grenadier: { frag: 1 },
@@ -119,6 +180,12 @@ export interface AugmentDef {
     /** most times the same augment can be picked in a match */
     max: number;
     kind: "attribute" | "effect";
+    /** the mode must have all of these, or the augment is not offered in it */
+    needs?: ModeCapability[];
+    /** the mode must have none of these: the augment would break it */
+    forbids?: ModeCapability[];
+    /** only in the chaos profile */
+    chaos?: boolean;
 }
 
 const pct = (fraction: number) => `${Math.round(fraction * 100)}%`;
@@ -181,6 +248,14 @@ export const AugmentCatalog: AugmentDef[] = [
         desc: `+${pct(V.shotgun_damage.bonus)} damage with 12 gauge guns`,
         max: 3,
         kind: "attribute",
+    },
+    {
+        id: "gun_damage",
+        name: "Gun Training",
+        desc: `+${pct(V.gun_damage.bonus)} damage with any gun`,
+        max: 3,
+        kind: "attribute",
+        needs: ["levels"],
     },
     {
         id: "supplies",
@@ -260,93 +335,263 @@ export function augmentStacks(picked: readonly string[], id: string) {
     return picked.filter((p) => p === id).length;
 }
 
-/** false for an unknown augment or one that reached its stack limit */
-export function canPickAugment(picked: readonly string[], id: string) {
+/** Most times `id` can be picked: the `max` of the augment, or the limit of the mode when it is lower */
+export function augmentLimit(id: string, limits: Partial<Record<string, number>> = {}) {
     const def = getAugment(id);
-    return def !== undefined && augmentStacks(picked, id) < def.max;
+    return def ? Math.min(def.max, limits[id] ?? Infinity) : 0;
+}
+
+/** false for an unknown augment or one that reached its stack limit */
+export function canPickAugment(picked: readonly string[], id: string, limits?: Partial<Record<string, number>>) {
+    return augmentStacks(picked, id) < augmentLimit(id, limits);
 }
 
 /**
- * Draws `count` different augments the player can still pick (not at the stack limit), or fewer
- * when there are fewer. `rng` returns a number in [0, 1), like `Math.random`.
+ * Draws `count` different augments of `pool` the player can still pick (not at the stack limit), or fewer
+ * when there are fewer. `rng` returns a number in [0, 1), like `Math.random`. Without a `pool`, the
+ * augments that fit any mode.
  */
-export function drawAugmentOffer(picked: readonly string[], rng = Math.random, count = AUGMENT_OFFER_SIZE) {
-    const pool = AugmentCatalog.filter((a) => canPickAugment(picked, a.id)).map((a) => a.id);
+export function drawAugmentOffer(
+    picked: readonly string[],
+    rng = Math.random,
+    count = AUGMENT_OFFER_SIZE,
+    pool: readonly AugmentId[] = augmentPool([], "normal"),
+    limits?: Partial<Record<string, number>>,
+) {
+    const left = pool.filter((id) => canPickAugment(picked, id, limits));
     const offer: AugmentId[] = [];
-    while (offer.length < count && pool.length > 0) {
-        offer.push(pool.splice(Math.floor(rng() * pool.length), 1)[0]);
+    while (offer.length < count && left.length > 0) {
+        offer.push(left.splice(Math.floor(rng() * left.length), 1)[0]);
     }
     return offer;
 }
 
-/** What a player knows about its own augments: the picks and, between rounds, the options */
+/** What a player knows about its own augments: the picks and, while it has a choice to make, the options */
 export interface ArenaAugmentView {
     picked: string[];
-    /** the 3 options still to choose from, undefined when there is nothing to choose */
+    /** the options still to choose from, undefined when there is nothing to choose */
     offer?: string[];
+    /** seconds left to choose before one of the options is taken at random, undefined: no time limit */
+    seconds?: number;
+    /** choices waiting after this one */
+    queued?: number;
+}
+
+/** What happened in the round that the triggers of the augments count (see `AugmentDraft.event`) */
+export type AugmentEvent =
+    | { on: "kill"; killer?: string; victim: string }
+    /** the overtime starts: nobody is offered anything else */
+    | { on: "overtime" };
+
+/** Choices a player can have waiting, the oldest is taken at random when one more arrives */
+export const AUGMENT_MAX_PENDING = 2;
+
+interface Offer {
+    options: string[];
+    /** `now()` at which the offer is taken at random, undefined: stays open */
+    deadline?: number;
+}
+
+/** A player of the room, for the triggers that count teams */
+export interface AugmentRosterEntry {
+    id: string;
+    team: number;
 }
 
 /**
  * Private state of the augments of a match, kept by the host and nowhere else. Players get only
- * their own `view`: the lobby state that goes to everybody has no augments in it.
+ * their own `view`: the lobby state that goes to everybody has the option of the room, nothing else.
+ *
+ * Each player has the augments it picked, the choice it can make now (`current`, the options are drawn
+ * when it opens) and the ones waiting behind it. A choice is made with `pick`, or taken at random when
+ * the time runs out (`expire`) or the window closes (`autoPick`).
  */
 export class AugmentDraft {
     private picked = new Map<string, string[]>();
-    private offers = new Map<string, string[]>();
+    private current = new Map<string, Offer>();
+    /** seconds to choose of each choice waiting behind the current one */
+    private waiting = new Map<string, Array<number | undefined>>();
+    /** what the triggers count, keyed by trigger and player or team */
+    private counters = new Map<string, number>();
+    private rules?: ArenaAugmentRules;
 
-    constructor(private rng: () => number = Math.random) {}
+    constructor(private rng: () => number = Math.random, private now: () => number = () => Date.now()) {}
+
+    /** the rules of the match, set when it starts: the options come from its pool, in its limits */
+    configure(rules: ArenaAugmentRules | undefined) {
+        this.rules = rules;
+    }
 
     /** a new match: everything goes away */
     reset() {
         this.picked.clear();
-        this.offers.clear();
+        this.current.clear();
+        this.waiting.clear();
+        this.counters.clear();
     }
 
     remove(playerId: string) {
         this.picked.delete(playerId);
-        this.offers.delete(playerId);
+        this.current.delete(playerId);
+        this.waiting.delete(playerId);
     }
 
     pickedBy(playerId: string): string[] {
         return [...(this.picked.get(playerId) ?? [])];
     }
 
-    /** gives each player 3 options to choose from, replacing the ones not chosen yet */
-    offer(playerIds: readonly string[]) {
+    /** choices of the player not made yet: the current one and the ones waiting */
+    pending(playerId: string) {
+        return (this.current.has(playerId) ? 1 : 0) + (this.waiting.get(playerId)?.length ?? 0);
+    }
+
+    /** true while any of these players has a choice to make */
+    anyPending(playerIds: readonly string[]) {
+        return playerIds.some((id) => this.pending(id) > 0);
+    }
+
+    private draw(playerId: string) {
+        return drawAugmentOffer(
+            this.pickedBy(playerId),
+            this.rng,
+            AUGMENT_OFFER_SIZE,
+            this.rules?.pool,
+            this.rules?.limits,
+        );
+    }
+
+    /** opens the next choice of the player, if any: the options are drawn now, with what it picked so far */
+    private open(playerId: string) {
+        const queue = this.waiting.get(playerId) ?? [];
+        while (queue.length > 0) {
+            const seconds = queue.shift();
+            const options = this.draw(playerId);
+            if (options.length === 0) continue;
+            this.current.set(playerId, {
+                options,
+                ...(seconds !== undefined ? { deadline: this.now() + seconds * 1000 } : {}),
+            });
+            return;
+        }
+    }
+
+    /** `picks` more choices for each player (up to `maxPicks`): one opens now, the rest wait their turn */
+    offer(playerIds: readonly string[], picks = 1, seconds?: number) {
         for (const id of playerIds) {
-            this.offers.set(id, drawAugmentOffer(this.pickedBy(id), this.rng));
+            for (let i = 0; i < picks; i++) {
+                const limit = this.rules?.maxPicks ?? Infinity;
+                if (this.pickedBy(id).length + this.pending(id) >= limit) break;
+                const queue = this.waiting.get(id) ?? [];
+                queue.push(seconds);
+                this.waiting.set(id, queue);
+                if (!this.current.has(id)) this.open(id);
+                // one too many: the oldest is decided for the player
+                if (this.pending(id) > AUGMENT_MAX_PENDING) this.take(id);
+            }
         }
     }
 
     /** the player takes one of its options. Returns false for anything else */
     pick(playerId: string, augmentId: string) {
-        const offer = this.offers.get(playerId);
-        if (!offer?.includes(augmentId) || !canPickAugment(this.pickedBy(playerId), augmentId)) return false;
+        const offer = this.current.get(playerId);
+        if (!offer?.options.includes(augmentId)) return false;
+        if (!canPickAugment(this.pickedBy(playerId), augmentId, this.rules?.limits)) return false;
         this.picked.set(playerId, [...this.pickedBy(playerId), augmentId]);
-        this.offers.delete(playerId);
+        this.current.delete(playerId);
+        this.open(playerId);
         return true;
     }
 
-    /** the time is up: whoever did not choose gets one of its options at random. Returns who */
+    /** the current choice of the player, one of its options at random */
+    private take(playerId: string) {
+        const offer = this.current.get(playerId);
+        if (!offer) return false;
+        return this.pick(playerId, offer.options[Math.floor(this.rng() * offer.options.length)]);
+    }
+
+    /**
+     * Every choice of the player, the current one and the ones waiting, goes to a random option (a bot, the
+     * overtime, the end of the window). Returns whether it had any.
+     */
+    autoPickPlayer(playerId: string) {
+        let any = false;
+        while (this.current.has(playerId) && this.take(playerId)) any = true;
+        this.current.delete(playerId);
+        this.waiting.delete(playerId);
+        return any;
+    }
+
+    /** the window is closed: whoever did not choose gets random options, to the last. Returns who */
     autoPick(): string[] {
         const auto: string[] = [];
-        for (const [playerId, offer] of this.offers) {
-            if (offer.length === 0) {
-                this.offers.delete(playerId);
-                continue;
-            }
-            this.pick(playerId, offer[Math.floor(this.rng() * offer.length)]);
-            auto.push(playerId);
+        for (const playerId of new Set([...this.current.keys(), ...this.waiting.keys()])) {
+            if (this.autoPickPlayer(playerId)) auto.push(playerId);
         }
         return auto;
     }
 
+    /** the choices whose time ran out are taken at random. Returns who got a pick (and maybe a new choice) */
+    expire(): string[] {
+        const changed: string[] = [];
+        const now = this.now();
+        // a copy: taking a choice opens the next one, which changes the map
+        for (const [playerId, offer] of Array.from(this.current)) {
+            if (offer.deadline === undefined || offer.deadline > now) continue;
+            this.take(playerId);
+            changed.push(playerId);
+        }
+        return changed;
+    }
+
+    /**
+     * Counts what happened in the round (a kill, which is also a death for the victim) and offers the
+     * choices the triggers give for it. `roster` has the players of the room, for the triggers of a team.
+     * Returns who has a choice open after it.
+     */
+    event(event: AugmentEvent, roster: readonly AugmentRosterEntry[]): string[] {
+        const rules = this.rules;
+        if (!rules || event.on !== "kill") return [];
+        const teamOf = (id: string) => roster.find((p) => p.id === id)?.team;
+        const offered = new Set<string>();
+
+        const count = (key: string, every: number, max: number | undefined) => {
+            const n = (this.counters.get(key) ?? 0) + 1;
+            this.counters.set(key, n);
+            return n % every === 0 && (max === undefined || n / every <= max);
+        };
+        const give = (ids: readonly string[], picks: number) => {
+            this.offer(ids, picks, rules.pickSeconds);
+            for (const id of ids) offered.add(id);
+        };
+
+        rules.triggers.forEach((trigger, i) => {
+            if (trigger.on === "kills" && event.killer !== undefined) {
+                const team = teamOf(event.killer);
+                if (trigger.scope === "team") {
+                    if (team !== undefined && count(`${i}:team:${team}`, trigger.every, trigger.max)) {
+                        give(roster.filter((p) => p.team === team).map((p) => p.id), trigger.picks);
+                    }
+                } else if (count(`${i}:player:${event.killer}`, trigger.every, trigger.max)) {
+                    give([event.killer], trigger.picks);
+                }
+            } else if (trigger.on === "deaths" && count(`${i}:player:${event.victim}`, trigger.every, trigger.max)) {
+                give([event.victim], trigger.picks);
+            }
+        });
+        return [...offered];
+    }
+
     /** What this player (and only this player) may know */
     view(playerId: string): ArenaAugmentView {
-        const offer = this.offers.get(playerId);
+        const offer = this.current.get(playerId);
+        const queued = this.waiting.get(playerId)?.length ?? 0;
         return {
             picked: this.pickedBy(playerId),
-            ...(offer && offer.length > 0 ? { offer: [...offer] } : {}),
+            ...(offer && offer.options.length > 0 ? { offer: [...offer.options] } : {}),
+            ...(offer?.deadline !== undefined
+                ? { seconds: Math.max(0, Math.round((offer.deadline - this.now()) / 100) / 10) }
+                : {}),
+            ...(offer && queued > 0 ? { queued } : {}),
         };
     }
 }

@@ -186,8 +186,8 @@ com a opção ligada).
   por modo do desenho, com os valores iniciais (a afinar no playtest), D3 a D11 e D13. Mudanças: `aug1v1` e
   `aug2v2` somem de vez, o seletor é uma caixa de 3 estados no lobby (ligado, **CAOS** em vermelho, desligado)
   e o Caos entra já com os 7 augments baratos (C1 a C7); Wildfire, Phoenix e Dash ficam para depois.
-- Entrega em 4 PRs: 1) opção da sala, seletor e remoção de `aug1v1`/`aug2v2` (feito, aguardando o merge);
-  2) gatilhos de começo, abates e mortes no Deathmatch, Team Deathmatch e Gungame; 3) história, checkpoints e
+- Entrega em 4 PRs: 1) opção da sala, seletor e remoção de `aug1v1`/`aug2v2` (PR #31, verde);
+  2) gatilhos de começo, abates e mortes no Deathmatch, Team Deathmatch e Gungame (em PR); 3) história, checkpoints e
   efeitos contra zumbis; 4) Caos com C1 a C7. O `[x]` só vale no fim dos 4.
 
 - Direção do usuário: os augments viram uma **opção que o dono da sala liga ou desliga em qualquer modo**.

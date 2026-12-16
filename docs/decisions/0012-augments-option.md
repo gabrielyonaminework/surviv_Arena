@@ -37,5 +37,10 @@ catálogo que se adapta ao modo e um perfil de caos. O desenho está em `docs/de
 - Um modo novo aceita augments declarando `augmentModes`; nada mais muda no lobby.
 - Quem tinha uma aba antiga com `aug1v1` aberta precisa recarregar (o id do modo não é salvo em lugar
   nenhum; só o kit vai para o `localStorage`).
-- Nesta fatia o perfil Caos ainda roda as regras do Normal; o que o diferencia chega com os augments
-  de caos (PR 4 do M3b).
+- Até o PR 4 do M3b o perfil Caos roda as regras do Normal (só o catálogo de Gungame já muda: as exclusões
+  "moles" caem no Caos); o que o diferencia chega com os augments de caos.
+- Valores desta fatia (afinar no playtest): Deathmatch, 1 antes e 1 a cada 5 abates (máx. 3); Team
+  Deathmatch, 1 antes e 1 a cada 4 abates do time para cada jogador do time (máx. 4); Gungame, 1 antes e 1
+  a cada 4 abates (máx. 3), sem os treinos por família e sem Death Blast, com o novo Gun Training; 15 s na
+  janela antes da partida, 20 s no meio dela, fila de no máximo 2 escolhas; tetos de 2 níveis em
+  Grenadier, Supply Cache e Adrenaline Rush nos modos com renascimento.

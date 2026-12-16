@@ -105,6 +105,7 @@ self.onmessage = (e: MessageEvent<ToWorkerMsg>) => {
                 game.onSpectatorReady = (token) => {
                     post({ t: "spectatorReady", round, token });
                 };
+                game.onAugmentEvent = (event) => post({ t: "augmentEvent", round, ...event });
                 break;
             }
             case "spectate": {
@@ -113,6 +114,10 @@ self.onmessage = (e: MessageEvent<ToWorkerMsg>) => {
             }
             case "setKit": {
                 if (game && game.round === msg.round) game.setKit(msg.id, msg.kit);
+                break;
+            }
+            case "setAugments": {
+                if (game && game.round === msg.round) game.setAugments(msg.id, msg.augments);
                 break;
             }
             case "open": {

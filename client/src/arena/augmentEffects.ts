@@ -16,7 +16,7 @@ import { GameObjectDefs } from "../../../shared/defs/register.ts";
 import { GameConfig } from "../../../shared/gameConfig.ts";
 import { ObjectType } from "../../../shared/net/objectSerializeFns.ts";
 import { v2 } from "../../../shared/utils/v2.ts";
-import { AUGMENT_AMMO_GROUPS, type AugmentId, augmentStacks, AugmentValues as V } from "./augments.ts";
+import { AUGMENT_AMMO_GROUPS, type AugmentId, augmentStacks, AugmentValues as V, isAugmentId } from "./augments.ts";
 
 /** Explosion of Death Blast: 42 damage near the center plus shrapnel, much less than a frag */
 const DEATH_BLAST_EXPLOSION = "explosion_usas";
@@ -72,6 +72,10 @@ function weaponGroup(gameSourceType: string | undefined): DamageAugment | undefi
     return undefined;
 }
 
+function isGun(gameSourceType: string | undefined) {
+    return GameObjectDefs.typeToDefSafe(gameSourceType ?? "")?.type === "gun";
+}
+
 function isEnemy(source: Player, target: Player) {
     return source !== target && source.teamId !== target.teamId;
 }
@@ -120,6 +124,53 @@ export function applyAugments(player: Player, picked: readonly string[]) {
     player.setDirty();
 }
 
+/**
+ * Gives one more augment to a player in the middle of its life (a choice made during the match). Only
+ * the new one is added: what the player already has keeps going, so Second Wind is not recharged, the
+ * burn is not put out and the time of the last Death Blast is not forgotten. What an augment gives at
+ * the start of a round (adrenaline, items) is given on the spot.
+ */
+export function grantAugment(player: Player, id: AugmentId) {
+    const state = runtimes.get(player.game)?.players.get(player);
+    if (!state) {
+        applyAugments(player, [id]);
+        return;
+    }
+    state.picked = [...state.picked, id];
+
+    if (id === "adrenaline") player.boost = Math.min(100, player.boost + V.adrenaline.boost);
+    if (id === "supplies") {
+        addItem(player, "bandage", V.supplies.bandage);
+        addItem(player, "healthkit", V.supplies.healthkit);
+    }
+    if (id === "grenadier") {
+        addItem(player, "frag", V.grenadier.frag);
+        player.weaponManager.showNextThrowable();
+    }
+    // a new stack of Second Wind is a new use, the ones left stay
+    if (id === "second_wind") state.windLeft++;
+    player.inventoryDirty = true;
+    player.setDirty();
+}
+
+/**
+ * Brings a living player to the list of augments `picked`: the ones it does not have yet are given with
+ * `grantAugment`. A player that has none yet (it died before the first loadout) gets the whole list.
+ */
+export function grantNewAugments(player: Player, picked: readonly string[]) {
+    const have = runtimes.get(player.game)?.players.get(player)?.picked;
+    if (!have) {
+        applyAugments(player, picked);
+        return;
+    }
+    const missing = [...have];
+    for (const id of picked) {
+        const at = missing.indexOf(id);
+        if (at !== -1) missing.splice(at, 1);
+        else if (isAugmentId(id)) grantAugment(player, id);
+    }
+}
+
 /** The augments of a player in a game with augments, for tests and debugging */
 export function augmentsOf(player: Player): readonly string[] {
     return runtimes.get(player.game)?.players.get(player)?.picked ?? [];
@@ -153,6 +204,7 @@ function hookPlayer(player: Player, runtime: AugmentRuntime) {
         if (enemyHit && direct && !params.isExplosion) {
             const group = weaponGroup(params.gameSourceType);
             if (group) amount *= 1 + stacks(sourceState, group) * V[group].bonus;
+            if (isGun(params.gameSourceType)) amount *= 1 + stacks(sourceState, "gun_damage") * V.gun_damage.bonus;
         }
         if (direct) {
             amount *= 1 - Math.min(0.9, stacks(mine, "tough") * V.tough.reduction);
