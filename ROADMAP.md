@@ -177,6 +177,22 @@ Entre as rodadas, cada jogador escolhe 1 de 3 melhorias que se acumulam durante 
   vezes); sem vida máxima maior (o jogo limita a 100), no lugar vieram Thick Skin e Regeneration. Nota
   `docs/decisions/0008-augments.md`.
 
+### M3b. Augments em qualquer modo
+
+Hoje os augments só existem nos modos `aug1v1` e `aug2v2`.
+
+- Direção do usuário: os augments viram uma **opção que o dono da sala liga ou desliga em qualquer modo**.
+  **Cada modo tem as próprias regras de quando e quantos augments** o jogador recebe, adequadas ao formato:
+  num modo em que cada jogador tem uma vida só, ganhar alguns augments **só no começo**; no **modo história**,
+  ganhar uma quantidade de augments **nos safepoints/checkpoints** do mapa. O **conjunto de augments se adapta
+  ao tipo de jogo** para não quebrar nada (por exemplo, o Gungame não pode ter augment que dê arma ou munição
+  que pule nível; augment de renascimento não faz sentido onde não há renascimento) **ou para dar mais caos**
+  à partida (um modo "caos" opcional, com augments mais fortes e estranhos).
+- Desenho proposto: `docs/design/augments-modes.md`, aguardando aprovação. Traz o modelo (`ArenaRules.augments`
+  como objeto com gatilhos, quantidade, opções, tempo, filtro do catálogo e perfil normal ou caos), a tabela por
+  modo, a compatibilidade dos 18 augments e 10 augments de caos, segredo, bots, as fatias de entrega (7 PRs
+  pequenos) e as decisões D1 a D14 que só o usuário toma. Nenhuma decisão foi tomada e nenhum código mudou.
+
 ### M4. Arena PvE
 
 Os jogadores contra bots, em ondas ou rodadas.
