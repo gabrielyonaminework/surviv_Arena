@@ -3,7 +3,7 @@
 Plano dos modos novos em cima da Arena P2P (ver `ARENA.md`). Cada item tem dependências e um
 critério de pronto. Marque `[x]` ao concluir e anote o commit.
 
-Quando as Issues do GitHub forem ligadas, cada item deste arquivo vira uma issue (script pronto em `scripts/roadmap-to-issues.ps1`); depois disso a issue passa a ser a fonte do andamento e este arquivo guarda o plano e as decisões. O fluxo está em `CONTRIBUTING.md` e `AGENTS.md`.
+As Issues do GitHub estão ligadas: cada item **aberto** deste arquivo é uma issue, com o número `(#N)` ao lado do título. A issue é a fonte do andamento (quem pegou, em que ponto, PRs ligados) e este arquivo guarda o plano e as decisões. O que já está feito fica só em "Feito", sem issue. Item novo: abra a issue pelo template "Item do roadmap" (ou acrescente em `scripts/roadmap-to-issues.ps1`, que não duplica) e ponha o número aqui. O fluxo está em `CONTRIBUTING.md` e `AGENTS.md`.
 
 ## Feito
 
@@ -50,7 +50,7 @@ Os modos novos mudam a vitória (abates, objetivo), o placar, o renascimento e o
   loadout, mapa, gás), sem copiar `ArenaGame`; os modos atuais continuam passando nos testes.
 - Usado por: todos os modos novos.
 
-### F3. Bots
+### F3. Bots (pendências: #21)
 
 A opção `bot` do servidor só serve para teste de carga, e a pasta `bot/` é um bot do Discord: não há
 IA de jogo. Os bots precisam ser feitos do zero.
@@ -79,7 +79,7 @@ IA de jogo. Os bots precisam ser feitos do zero.
   no `Player`), bots em um time além de `teamCount` sem lotar o grupo, granadas, reanimar
   companheiros e medir o kB/s por convidado com bots à vista.
 
-### F4. Mapas desenhados e mapas por modo
+### F4. Mapas desenhados e mapas por modo (próximos mapas: #22)
 
 Hoje todos os modos usam o mesmo mapa pequeno `arena`, gerado. A ideia é desenhar mapas próprios,
 alguns inspirados em mapas famosos (por exemplo um mapa no estilo do Nuketown, do Call of Duty, que é
@@ -177,7 +177,7 @@ Entre as rodadas, cada jogador escolhe 1 de 3 melhorias que se acumulam durante 
   vezes); sem vida máxima maior (o jogo limita a 100), no lugar vieram Thick Skin e Regeneration. Nota
   `docs/decisions/0008-augments.md`.
 
-### M3b. Augments em qualquer modo
+### M3b. Augments em qualquer modo (#23)
 
 Hoje os augments só existem nos modos `aug1v1` e `aug2v2`.
 
@@ -193,14 +193,14 @@ Hoje os augments só existem nos modos `aug1v1` e `aug2v2`.
   modo, a compatibilidade dos 18 augments e 10 augments de caos, segredo, bots, as fatias de entrega (7 PRs
   pequenos) e as decisões D1 a D14 que só o usuário toma. Nenhuma decisão foi tomada e nenhum código mudou.
 
-### M4. Arena PvE
+### M4. Arena PvE (#25)
 
 Os jogadores contra bots, em ondas ou rodadas.
 
 - Depende de: F2, F3.
 - Em aberto: ondas crescentes ou rodadas fixas; dificuldade conforme o número de jogadores.
 
-### M5. Campanhas estilo Left 4 Dead
+### M5. Campanhas estilo Left 4 Dead (#26)
 
 Grupo cooperativo atravessa um mapa até um ponto de chegada, contra hordas de bots, com eventos
 e um final.
@@ -226,7 +226,7 @@ Hoje o jogo só mostra o nome de quem é do seu time (`client/src/objects/player
 - Depende de: nada. Só mexe no cliente.
 - Em aberto: o padrão de cada modo (por exemplo, todos no free for all).
 
-### Q2. Loadouts personalizados
+### Q2. Loadouts personalizados (#28)
 
 Hoje o jogador escolhe 1 de 4 kits fixos (`ArenaKits` em `client/src/arena/arenaTypes.ts`). A ideia é cada
 jogador montar e guardar os seus próprios conjuntos e escolher qual usar na sala.
@@ -250,11 +250,11 @@ jogador montar e guardar os seus próprios conjuntos e escolher qual usar na sal
   "não pronto" (o clique era descartado). Decisão: o convidado guarda as mensagens de controle
   pedidas antes do `open` (a última de cada tipo, na ordem pedida) e as envia depois do `hello`;
   o botão mostra "connecting..." e guarda o clique. PR #6, commit 84de4753
-- [ ] TURN para redes com NAT restritivo (adiado: hoje só o STUN do Google)
+- [ ] TURN para redes com NAT restritivo (adiado: hoje só o STUN do Google), #27
 
 ## Distribuição
 
-### D1. App Windows portátil e conexão sem configuração
+### D1. App Windows portátil e conexão sem configuração (#24)
 
 Objetivo: quem abre o executável já vê o lobby e fica pronto para receber conexões, igual para qualquer pessoa, com o menor
 custo e a maior segurança. O app descobre e mostra o convite, com botão de copiar. Hoje os amigos entram por
@@ -277,7 +277,7 @@ Situação: **aguardando decisão** do usuário. Só a pesquisa e o desenho exis
 
 Já feitos: Q1, F2, F1, M1, M2, M3, F3 e F4 (ver "Feito"). O que falta, nesta ordem:
 
-1. M4, arena PvE: o menor modo com bots, e o F3 já está pronto.
-2. M5, campanhas: por último, depende de tudo e precisa de desenho próprio. Já pode usar o `mapGen.layout`
+1. M4, arena PvE (#25): o menor modo com bots, e o F3 já está pronto.
+2. M5, campanhas (#26): por último, depende de tudo e precisa de desenho próprio. Já pode usar o `mapGen.layout`
    do F4 (opção B de `docs/design/m5-campaigns.md`).
-3. Q2, loadouts personalizados: depois, quando os modos e os mapas estiverem estáveis.
+3. Q2, loadouts personalizados (#28): depois, quando os modos e os mapas estiverem estáveis.
