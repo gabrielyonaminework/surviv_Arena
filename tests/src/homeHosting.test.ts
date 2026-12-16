@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { isPublicIp, PublicUrl, type PublicUrlOptions } from "../../server/src/api/publicUrl.ts";
 import {
+    localInterfaceAddresses,
     type PortMapping,
     type PortMappingClient,
     UpnpClient,
@@ -281,7 +282,7 @@ interface FakeRouter {
 }
 
 /** a router on 127.0.0.1: SSDP answer + device description + SOAP control */
-async function startFakeRouter(opts: { controlHost?: string } = {}): Promise<FakeRouter> {
+async function startFakeRouter(opts: { controlHost?: string; ssdpOnlyFrom?: string } = {}): Promise<FakeRouter> {
     const soapCalls: FakeRouter["soapCalls"] = [];
     const errors: Record<string, number> = {};
     const service = "urn:schemas-upnp-org:service:WANIPConnection:1";
@@ -353,15 +354,63 @@ describe("UpnpClient (fake router)", () => {
 
     test("finds the gateway by SSDP and reads the external IP", async () => {
         router = await startFakeRouter();
-        const client = new UpnpClient({ timeoutMs: 1000, ssdpHost: "127.0.0.1", ssdpPort: router.ssdpPort });
+        const client = new UpnpClient({
+            timeoutMs: 1000,
+            ssdpHost: "127.0.0.1",
+            ssdpPort: router.ssdpPort,
+            interfaces: ["127.0.0.1"],
+        });
         expect(await client.getExternalIp()).toBe("203.0.113.77");
         expect(router.soapCalls.map((c) => c.action)).toEqual(["GetExternalIPAddress"]);
+    });
+
+    test("searches from every interface and keeps the one the router answers", async () => {
+        router = await startFakeRouter({ ssdpOnlyFrom: "127.0.0.2" });
+        const client = new UpnpClient({
+            timeoutMs: 1000,
+            ssdpHost: "127.0.0.1",
+            ssdpPort: router.ssdpPort,
+            interfaces: ["127.0.0.3", "127.0.0.2"],
+        });
+        expect(await client.getExternalIp()).toBe("203.0.113.77");
+    });
+
+    test("skips an interface that cannot send and still finds the router", async () => {
+        router = await startFakeRouter();
+        const client = new UpnpClient({
+            timeoutMs: 1000,
+            ssdpHost: "127.0.0.1",
+            ssdpPort: router.ssdpPort,
+            // 203.0.113.9 is not an address of this machine, so the bind fails
+            interfaces: ["203.0.113.9", "127.0.0.1"],
+        });
+        expect(await client.getExternalIp()).toBe("203.0.113.77");
+    });
+
+    test("fails fast when no interface can search", async () => {
+        const noInterfaces = new UpnpClient({ timeoutMs: 1000, interfaces: [] });
+        await expect(noInterfaces.getExternalIp()).rejects.toThrow("no network interface");
+        const unusable = new UpnpClient({ timeoutMs: 5000, interfaces: ["203.0.113.9"] });
+        const started = Date.now();
+        await expect(unusable.getExternalIp()).rejects.toThrow();
+        expect(Date.now() - started).toBeLessThan(2000);
+    });
+
+    test("only searches from private LAN addresses of this machine", () => {
+        for (const address of localInterfaceAddresses()) {
+            expect(address).toMatch(/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/);
+        }
     });
 
     test("fails after the timeout when no gateway answers", async () => {
         const silentSocket = dgram.createSocket("udp4");
         await new Promise<void>((resolve) => silentSocket.bind(0, "127.0.0.1", resolve));
-        const client = new UpnpClient({ timeoutMs: 50, ssdpHost: "127.0.0.1", ssdpPort: silentSocket.address().port });
+        const client = new UpnpClient({
+            timeoutMs: 50,
+            ssdpHost: "127.0.0.1",
+            ssdpPort: silentSocket.address().port,
+            interfaces: ["127.0.0.1"],
+        });
         await expect(client.getExternalIp()).rejects.toThrow("no UPnP gateway");
         silentSocket.close();
     });
