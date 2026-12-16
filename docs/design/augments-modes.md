@@ -1,7 +1,9 @@
 # M3b. Augments em qualquer modo: desenho
 
-- Situação: **proposta, aguardando aprovação**. Nada aqui está decidido nem implementado. Este PR só
-  traz o desenho e o item no `ROADMAP.md`; não muda código de jogo.
+- Situação: **aprovado com mudanças** (nota `docs/decisions/0012-augments-option.md`). O usuário aprovou o
+  modelo, os gatilhos, a tabela por modo e D3 a D11 e D13, e mudou: `aug1v1` e `aug2v2` somem de vez (sem
+  apelidos), o seletor é uma caixa de 3 estados (ligado, CAOS, desligado) e o Caos entra já com C1 a C7.
+  O texto abaixo é o desenho original; onde difere, vale a nota 0012.
 - Item do roadmap: M3b, subitem do M3 em `ROADMAP.md`. Depende de F2 e F1 (feitos). A parte da
   história depende do modo história (PR #15, feito) e, para checkpoints de verdade, do M5.
 - Como ler: as seções 1 a 6 descrevem a proposta. A seção 7 lista o que **só o usuário decide**;

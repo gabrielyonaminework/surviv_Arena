@@ -20,6 +20,7 @@ As Issues do GitHub estão ligadas: cada item **aberto** deste arquivo é uma is
 - [x] M1: overtime quando o Deathmatch ou o Team Deathmatch termina empatado no tempo (só os empatados, sem renascer, gás fecha em cerca de 60 s, último vivo vence, ver `ARENA.md`), commit 78af7522
 - [x] M2: Gungame gradual (12 armas da mais forte até a faca, 1 abate por arma, morrer para arma branca rebaixa 1 nível, equipamento fixo e sem itens no chão, 2 a 4 jogadores, 8 min com overtime, ver `ARENA.md`), commits d62cc1b7, 11af109e e 7f6ed495
 - [x] M3: Augments 1v1 e Augments 2v2: entre as rodadas cada jogador escolhe 1 de 3 melhorias sorteadas só para ele (intervalo de 15 s, sem escolha sorteia uma das 3), 18 augments no catálogo v1 (12 atributos e 6 efeitos), acumulam até o limite de cada um, zeram na partida nova e os adversários não veem (ver `ARENA.md`, `docs/decisions/0008-augments.md` e `docs/design/augments-effects.md`), commits d79b9846 e f3542f17
+- [x] M3b: augments como opção da sala em qualquer modo (desligado, normal ou **CAOS**, caixa de 3 estados no lobby que só o anfitrião muda), no 1v1, 2v2, 3v3, 1v1v1, Deathmatch, Team Deathmatch, Gungame e história, cada um com os seus gatilhos (intervalo, começo, abates, mortes, checkpoint), catálogo filtrado por modo (`needs`/`forbids`, `exclude` e tetos), escolha no meio da partida sem pausar, `setAugments` sem reaplicar o que o jogador já tem, efeitos de dano contra zumbis, colegas veem as escolhas na história, Gun Training no Gungame e 7 augments de caos (Glass Cannon, Executioner, Berserker, Thorns, Reload Shield, Bandoleer e Adrenal Surge); `aug1v1` e `aug2v2` removidos. Ver `ARENA.md` e `docs/decisions/0012-augments-option.md`, commits 288bfb2c, 151f37c2, ea3352d0 e 88494aa1
 - [x] F3: bots de jogo (jogador sem cliente, navegação A\*, percepção, mira com erro por nível, estados patrulhar/perseguir/atacar/fugir/curar, `BotManager`), **+ bot** por time no lobby; máximo de 8 por sala e os níveis Easy/Normal/Hard são provisórios (ver `ARENA.md` e `docs/decisions/0009-bots.md`), commits 4d67dede, b8889442, 5f9d47ad e 14d44ec7
 - [x] F4: mapas feitos à mão e mapa por modo: `mapGen.layout` no `MapDef`, nascimento e renascimento por lista de pontos (`ArenaMaps`), `ArenaRules.maps` no lugar de `mapName`, escolha do anfitrião no lobby (os convidados veem o mapa), teste por mapa, planta em SVG e rota `?arenaMap=<id>`; mapas **Rua Sem Saída** (Deathmatch, Team Deathmatch e Gungame) e **Pátio Quadrado** (1v1, 2v2, 1v1v1, Deathmatch e Gungame). Mapa não quadrado funciona. Praia de 12 e grama de 12 nos mapas novos (com 18 e 6 o cliente desenhava a ilha toda como areia). Ver `ARENA.md` e `docs/decisions/0010-hand-made-maps.md`, commits 2681ee62 e bbeba1aa
 - [x] Repo preparado para agentes: `AGENTS.md`, `CONTRIBUTING.md` (fluxo de branches, merge com CI verde e revisão opcional), templates de PR e issue, CI em PR para dev e master, `CODEOWNERS`, `NOTICE.md`, `docs/decisions/` e script das issues, commits 9c410711, 409552df, cc5fade9, 7b3407fd, e999bc96 e 592d4c7a
@@ -178,9 +179,20 @@ Entre as rodadas, cada jogador escolhe 1 de 3 melhorias que se acumulam durante 
   vezes); sem vida máxima maior (o jogo limita a 100), no lugar vieram Thick Skin e Regeneration. Nota
   `docs/decisions/0008-augments.md`.
 
-### M3b. Augments em qualquer modo (#23)
+### M3b. Augments em qualquer modo
 
-Hoje os augments só existem nos modos `aug1v1` e `aug2v2`.
+Antes os augments só existiam nos modos `aug1v1` e `aug2v2`, hoje removidos (o equivalente é o 1v1 e o 2v2
+com a opção ligada).
+
+- **Aprovado pelo usuário** (nota `docs/decisions/0012-augments-option.md`): o modelo, os gatilhos e a tabela
+  por modo do desenho, com os valores iniciais (a afinar no playtest), D3 a D11 e D13. Mudanças: `aug1v1` e
+  `aug2v2` somem de vez, o seletor é uma caixa de 3 estados no lobby (ligado, **CAOS** em vermelho, desligado)
+  e o Caos entra já com os 7 augments baratos (C1 a C7); Wildfire, Phoenix e Dash ficam para depois.
+- Entregue em 4 PRs (issue #23): 1) opção da sala, seletor e remoção de `aug1v1`/`aug2v2` (#31);
+  2) gatilhos de começo, abates e mortes no Deathmatch, Team Deathmatch e Gungame (#33); 3) história,
+  checkpoints e efeitos contra zumbis (#35); 4) Caos com C1 a C7 (#38). Os valores são os iniciais do desenho,
+  a afinar no playtest. Ficam para depois: Wildfire, Phoenix e Dash (C8 a C10), Quick Respawn e Helping Hand
+  (D14, que o usuário não decidiu).
 
 - Direção do usuário: os augments viram uma **opção que o dono da sala liga ou desliga em qualquer modo**.
   **Cada modo tem as próprias regras de quando e quantos augments** o jogador recebe, adequadas ao formato:
@@ -189,10 +201,8 @@ Hoje os augments só existem nos modos `aug1v1` e `aug2v2`.
   ao tipo de jogo** para não quebrar nada (por exemplo, o Gungame não pode ter augment que dê arma ou munição
   que pule nível; augment de renascimento não faz sentido onde não há renascimento) **ou para dar mais caos**
   à partida (um modo "caos" opcional, com augments mais fortes e estranhos).
-- Desenho proposto: `docs/design/augments-modes.md`, aguardando aprovação. Traz o modelo (`ArenaRules.augments`
-  como objeto com gatilhos, quantidade, opções, tempo, filtro do catálogo e perfil normal ou caos), a tabela por
-  modo, a compatibilidade dos 18 augments e 10 augments de caos, segredo, bots, as fatias de entrega (7 PRs
-  pequenos) e as decisões D1 a D14 que só o usuário toma. Nenhuma decisão foi tomada e nenhum código mudou.
+- Desenho: `docs/design/augments-modes.md` (aprovado com as mudanças acima). Traz o modelo, a tabela por modo, a
+  compatibilidade dos 18 augments e os 10 augments de caos, segredo, bots e as decisões D1 a D14.
 
 ### M4. Arena PvE (#25)
 
