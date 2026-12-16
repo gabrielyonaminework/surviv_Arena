@@ -23,7 +23,7 @@ As Issues do GitHub estão ligadas: cada item **aberto** deste arquivo é uma is
 - [x] F3: bots de jogo (jogador sem cliente, navegação A\*, percepção, mira com erro por nível, estados patrulhar/perseguir/atacar/fugir/curar, `BotManager`), **+ bot** por time no lobby; máximo de 8 por sala e os níveis Easy/Normal/Hard são provisórios (ver `ARENA.md` e `docs/decisions/0009-bots.md`), commits 4d67dede, b8889442, 5f9d47ad e 14d44ec7
 - [x] F4: mapas feitos à mão e mapa por modo: `mapGen.layout` no `MapDef`, nascimento e renascimento por lista de pontos (`ArenaMaps`), `ArenaRules.maps` no lugar de `mapName`, escolha do anfitrião no lobby (os convidados veem o mapa), teste por mapa, planta em SVG e rota `?arenaMap=<id>`; mapas **Rua Sem Saída** (Deathmatch, Team Deathmatch e Gungame) e **Pátio Quadrado** (1v1, 2v2, 1v1v1, Deathmatch e Gungame). Mapa não quadrado funciona. Praia de 12 e grama de 12 nos mapas novos (com 18 e 6 o cliente desenhava a ilha toda como areia). Ver `ARENA.md` e `docs/decisions/0010-hand-made-maps.md`, commits 2681ee62 e bbeba1aa
 - [x] Repo preparado para agentes: `AGENTS.md`, `CONTRIBUTING.md` (fluxo de branches, merge com CI verde e revisão opcional), templates de PR e issue, CI em PR para dev e master, `CODEOWNERS`, `NOTICE.md`, `docs/decisions/` e script das issues, commits 9c410711, 409552df, cc5fade9, 7b3407fd, e999bc96 e 592d4c7a
-- [x] D1 (fatias que não dependem da conta Cloudflare): SSDP por interface, `SignalTransport`, caminho e motivo da falha na tela, Worker + Durable Object de sinalização testado localmente, convite com segredo e aviso de versão, adaptador Trystero (plano B). O D1 inteiro continua aberto: falta a conta, o deploy, o app e o TURN (ver D1 e `docs/decisions/0012-networking.md`), PRs #20, #30, #32, #36, #37 e o da fatia 6
+- [x] D1 (fatias que não dependem da conta Cloudflare): SSDP por interface, `SignalTransport`, caminho e motivo da falha na tela, Worker + Durable Object de sinalização testado localmente, convite com segredo e aviso de versão, adaptador Trystero (plano B). O D1 inteiro continua aberto: falta a conta, o deploy, o app e o TURN (ver D1 e `docs/decisions/0012-networking.md`), PRs #20, #30, #32, #36, #37 e #39
 - [x] Hospedagem em casa: o IP público é descoberto sozinho (`arenaAutoPublicUrl`) e o link de convite acompanha a troca sem reiniciar a API; a porta 3000 aberta por UPnP é renovada antes de expirar (`arenaUpnp`, desligado por padrão), sem dependência nova (ver `HOSTING.md`, `ARENA.md` e `docs/decisions/0006-home-hosting.md`), commit 87a1e156
 
 ## Fundações
@@ -282,7 +282,7 @@ deploy), o app (PWA, depois Tauri) e a medição de TURN.
   - [x] Convite com código de 8 caracteres (CSPRNG), segredo no `#` do link (o servidor só vê o hash) e aviso de versão
     diferente entre cliente e anfitrião, nos transportes http e worker: PR #37.
   - [x] Adaptador Trystero (`TrysteroSignalTransport`, plano B), carregado sob demanda, com relays públicos do Nostr ou
-    um relay próprio (`@trystero-p2p/ws-relay`): PR da fatia 6.
+    um relay próprio (`@trystero-p2p/ws-relay`): PR #39.
 - Espera a conta Cloudflare: criar a conta, `wrangler deploy` do Worker, trocar `ALLOWED_ORIGINS`, publicar o cliente
   estático (Cloudflare Pages) com `VITE_ARENA_SIGNAL_URL` (passo a passo na seção "Signaling on Cloudflare" do `HOSTING.md`).
   Sem isso o padrão continua sendo o servidor local (`http`).
