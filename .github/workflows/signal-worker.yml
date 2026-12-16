@@ -1,0 +1,45 @@
+name: Signal Worker
+
+on:
+  push:
+    branches: [master, dev]
+    paths: &paths
+      - "workers/signal/**"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".github/workflows/signal-worker.yml"
+
+  pull_request:
+    branches: [master, dev]
+    paths: *paths
+
+jobs:
+  signal-worker:
+    name: Signal Worker
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ci-signal-worker-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - name: Install Packages
+        run: pnpm install --filter @survev/signal-worker
+
+      - name: Typecheck Worker
+        run: pnpm run typecheck
+        working-directory: ./workers/signal
+
+      - name: Test Worker
+        run: pnpm run test
+        working-directory: ./workers/signal

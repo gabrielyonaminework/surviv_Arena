@@ -978,7 +978,10 @@ export class ArenaGuestSession extends ArenaSession {
         };
 
         events.onStatus("Connecting to room...");
-        this.signal = createSignalTransport(() => this.signal.send({ t: "join", room: this.state.room }));
+        this.signal = createSignalTransport(
+            () => this.signal.send({ t: "join", room: this.state.room }),
+            this.state.room,
+        );
         wirePeerSignaling(this.pc, this.signal, "host");
         this.signal.onMsg = (msg) => this.onSignalMsg(msg);
         this.signal.onClose = () => {

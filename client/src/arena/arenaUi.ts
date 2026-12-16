@@ -30,6 +30,8 @@ import {
     isStoryMode,
 } from "./arenaTypes.ts";
 import { getAugment } from "./augments.ts";
+import { BUILD_SIGNAL_URL, currentSignalConfig } from "./signal/createSignalTransport.ts";
+import { inviteSignalParams } from "./signal/signalConfig.ts";
 
 /**
  * What the arena needs from the main Application
@@ -306,6 +308,10 @@ export class ArenaUi {
         const url = new URL(this.app.getInviteOrigin() || window.location.origin);
         url.pathname = "/";
         url.search = `?${ARENA_INVITE_PARAM}=${encodeURIComponent(room)}`;
+        // a guest must use the signaling transport of the host
+        for (const [key, value] of Object.entries(inviteSignalParams(currentSignalConfig(), BUILD_SIGNAL_URL))) {
+            url.searchParams.set(key, value);
+        }
         url.hash = "";
         return url.toString();
     }

@@ -1,0 +1,25 @@
+# Signaling for the peer to peer arena: one Durable Object per room relays the WebRTC offers,
+# answers and ICE candidates. No game traffic goes through it.
+#
+# No account id and no secret here on purpose: `wrangler deploy` takes the account from the
+# login (or from CLOUDFLARE_ACCOUNT_ID in the environment). See "Cloudflare signaling" in HOSTING.md.
+name = "surviv-arena-signal"
+main = "src/index.ts"
+compatibility_date = "2025-09-01"
+
+[vars]
+# Origins that may open a WebSocket here, comma separated. Browsers send the Origin of the page,
+# anything else is refused. Put the address of the hosted client when you deploy.
+ALLOWED_ORIGINS = "http://127.0.0.1:4500,http://localhost:4500"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "SignalRoom"
+
+[[durable_objects.bindings]]
+name = "LIMITER"
+class_name = "IpLimiter"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SignalRoom", "IpLimiter"]
