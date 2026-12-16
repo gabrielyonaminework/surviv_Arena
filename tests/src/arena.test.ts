@@ -1481,7 +1481,7 @@ describe("Arena hand-made maps", () => {
         }
         // the modes that did not ask for it keep the arena
         expect(createArena("tdm", [], "patio_quadrado").game.mapName).toBe("arena");
-        expect(createArena("aug1v1", [], "patio_quadrado").game.mapName).toBe("arena");
+        expect(createArena("3v3", [], "patio_quadrado").game.mapName).toBe("arena");
     });
 
     test("The generated map keeps its way of starting: no spawn points", () => {

@@ -11,7 +11,7 @@ import {
 } from "./arenaBots.ts";
 import { arenaMapLabel, ArenaMaps } from "./arenaMaps.ts";
 import { formatNet, NetPathLabels } from "./arenaNetStats.ts";
-import { getArenaRules } from "./arenaRules.ts";
+import { getArenaRules, lobbyRules, modeHasAugments } from "./arenaRules.ts";
 import { ArenaGuestSession, ArenaHostSession, type ArenaSession } from "./arenaSession.ts";
 import {
     ARENA_MAX_SPECTATORS,
@@ -29,7 +29,7 @@ import {
     type ArenaTeam,
     isStoryMode,
 } from "./arenaTypes.ts";
-import { getAugment } from "./augments.ts";
+import { type AugmentRoomOption, getAugment, nextAugmentOption } from "./augments.ts";
 
 /**
  * What the arena needs from the main Application
@@ -65,6 +65,13 @@ const CSS = `
 #arena-root .arena-btn.red { background: #b34141; }
 #arena-root .arena-btn.small { flex: 0 0 auto; min-width: 54px; font-size: 15px; padding: 6px 10px; }
 #arena-root .arena-btn.sel { outline: 3px solid #ffd54a; }
+#arena-root .arena-augtoggle { display: inline-flex; align-items: center; gap: 8px; }
+#arena-root .arena-augtoggle .box { display: inline-block; width: 1.1em; text-align: center; font-weight: bold; }
+#arena-root .arena-augtoggle.normal { outline: 3px solid #ffd54a; }
+#arena-root .arena-augtoggle.chaos { background: #b3201f; outline: 3px solid #ff5a4d; }
+#arena-root .arena-augtoggle .chaos-word { letter-spacing: 2px; font-weight: bold; }
+#arena-root .arena-augtoggle[aria-disabled="true"] { cursor: default; filter: none; }
+#arena-root .arena-btn:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 #arena-root input.arena-input, #arena-root select.arena-input { flex: 1; padding: 9px 10px; border-radius: 5px; border: none; font-size: 16px; font-family: inherit; background: #eee; color: #222; min-width: 120px; }
 #arena-root .arena-code { font-size: 30px; letter-spacing: 6px; font-weight: bold; text-align: center; background: #000a; border-radius: 5px; padding: 6px; user-select: all; cursor: pointer; }
 #arena-root input.arena-link { width: 100%; box-sizing: border-box; margin-top: 6px; font-size: 13px; text-align: center; background: #222; color: #ddd; }
@@ -238,6 +245,8 @@ export class ArenaUi {
     private lastRenderKey = "";
     private kit = localStorage.getItem(KIT_KEY) ?? ArenaKits[0].id;
     private createMode: ArenaMode = "1v1";
+    /** the augments of the room the menu creates */
+    private createAugments: AugmentRoomOption = "off";
     /** in game kit picker, a new pick applies on the next round */
     private kitPickerOpen = false;
     /** level of the bots the host adds next */
@@ -361,7 +370,7 @@ export class ArenaUi {
         this.error = "";
         this.menuOpen = false;
         this.session = host
-            ? new ArenaHostSession(events, name, this.kit, this.createMode)
+            ? new ArenaHostSession(events, name, this.kit, this.createMode, this.createAugments)
             : new ArenaGuestSession(events, room, name, this.kit);
         this.render(true);
     }
@@ -428,6 +437,12 @@ export class ArenaUi {
                 });
                 break;
             }
+            case "create-augments":
+                this.createAugments = nextAugmentOption(this.createAugments);
+                break;
+            case "augments":
+                host?.setAugmentOption(nextAugmentOption(host.state.augments ?? "off"));
+                break;
             case "mode":
                 host?.setMode(arg as ArenaMode);
                 break;
@@ -510,7 +525,7 @@ export class ArenaUi {
     render(force = false) {
         const inGame = this.app.isInGame();
         const s = this.session;
-        const interval = s ? getArenaRules(s.state.mode).intermission ?? ARENA_ROUND_INTERVAL : ARENA_ROUND_INTERVAL;
+        const interval = s ? lobbyRules(s.state).intermission ?? ARENA_ROUND_INTERVAL : ARENA_ROUND_INTERVAL;
         const countdown = this.intermissionStart
             ? Math.max(0, Math.ceil(interval - (performance.now() - this.intermissionStart) / 1000))
             : 0;
@@ -521,6 +536,7 @@ export class ArenaUi {
             this.error,
             countdown,
             this.createMode,
+            this.createAugments,
             this.kitPickerOpen,
             this.kit,
             // measurements are updated in place by updateNet()
@@ -538,6 +554,8 @@ export class ArenaUi {
             return;
         }
         this.lastRenderKey = key;
+        // the toggle is replaced on every click, the keyboard user keeps the focus on it
+        const focusAct = active instanceof HTMLElement && this.root.contains(active) ? active.dataset.act : undefined;
         // hides the battle royale HUD parts that make no sense on the story mission
         const storyInGame = !!s && inGame && isStoryMode(s.state.mode);
         document.body.classList.toggle("arena-story", storyInGame);
@@ -545,6 +563,9 @@ export class ArenaUi {
 
         if (!s) {
             this.root.innerHTML = this.menuOpen ? this.renderMenu() : "";
+            if (focusAct === "create-augments") {
+                this.root.querySelector<HTMLElement>(`[data-act="${focusAct}"]`)?.focus();
+            }
             return;
         }
 
@@ -552,6 +573,9 @@ export class ArenaUi {
             this.root.innerHTML = this.renderHud(s.state, s.you, countdown, s.scoreboard);
         } else {
             this.root.innerHTML = this.renderLobby(s, countdown);
+        }
+        if (focusAct === "augments" || focusAct === "create-augments") {
+            this.root.querySelector<HTMLElement>(`[data-act="${focusAct}"]`)?.focus();
         }
         this.updateNet();
     }
@@ -617,7 +641,11 @@ export class ArenaUi {
                 Peer to peer: the room creator hosts the match.</div>
             ${this.error ? `<div class="arena-error">${esc(this.error)}</div>` : ""}
             <div class="arena-row">${this.renderKitSelect(this.createMode)}</div>
-            <div class="arena-row"><span>Mode:</span>${modes}</div>
+            <div class="arena-row"><span>Mode:</span>${modes}${
+            modeHasAugments(this.createMode)
+                ? this.renderAugmentToggle(this.createAugments, "create-augments", true)
+                : ""
+        }</div>
             <div class="arena-row"><button class="arena-btn green" data-act="create">Create room</button></div>
             <div class="arena-row">
                 <input id="arena-join-code" class="arena-input" maxlength="8" placeholder="Room code" autocomplete="off" />
@@ -625,6 +653,23 @@ export class ArenaUi {
             </div>
             <div class="arena-row"><button class="arena-btn grey" data-act="close-menu">Back</button></div>
         </div></div>`;
+    }
+
+    /**
+     * The augments selector next to the mode, three states in one checkbox: off (empty box), on (checked,
+     * Normal) and chaos (red, with the word CAOS). Every state has a text, not only a color, and the
+     * button is reachable and togglable with the keyboard. Only who can edit changes it, the others see it.
+     */
+    private renderAugmentToggle(option: AugmentRoomOption, act: string, canEdit: boolean) {
+        const box = option === "off" ? "☐" : option === "normal" ? "☑" : "☒";
+        const spoken = option === "off" ? "off" : option === "normal" ? "on, normal" : "on, chaos";
+        const word = option === "chaos" ? `<span class="chaos-word">CAOS</span>` : "";
+        const aria = option === "off" ? "false" : option === "normal" ? "true" : "mixed";
+        return `<button type="button" role="checkbox" aria-checked="${aria}" aria-label="Augments: ${spoken}${
+            canEdit ? ", click to change" : ""
+        }" aria-disabled="${canEdit ? "false" : "true"}" class="arena-btn small arena-augtoggle ${option}" ${
+            canEdit ? `data-act="${act}"` : ""
+        } title="Augments: the players pick 1 of 3 during the match. Click: on, again: CAOS, again: off"><span class="box" aria-hidden="true">${box}</span>Augments ${word}</button>`;
     }
 
     private renderKitSelect(mode: ArenaMode) {
@@ -736,7 +781,9 @@ export class ArenaUi {
                 }" data-act="map" data-arg="${m}" ${isHost ? "" : "disabled"}>${esc(arenaMapLabel(m))}</button>`;
             }).join("");
             body = `
-                <div class="arena-row"><span>Mode:</span>${modes}</div>
+                <div class="arena-row"><span>Mode:</span>${modes}${
+                modeHasAugments(state.mode) ? this.renderAugmentToggle(state.augments ?? "off", "augments", isHost) : ""
+            }</div>
                 <div class="arena-row"><span>Map:</span>${maps}</div>
                 <div class="arena-row">${this.renderKitSelect(state.mode)}</div>`;
             if (isHost && !getArenaRules(state.mode).noBots) {
@@ -880,7 +927,7 @@ export class ArenaUi {
      * of what it has. Both come from `session.augments`, which the host fills for this player alone.
      */
     private renderAugments(s: ArenaSession, countdown: number, float: boolean) {
-        if (!getArenaRules(s.state.mode).augments || !s.you) return "";
+        if (!lobbyRules(s.state).augments || !s.you) return "";
         const { picked, offer } = s.augments;
 
         const counts = new Map<string, number>();

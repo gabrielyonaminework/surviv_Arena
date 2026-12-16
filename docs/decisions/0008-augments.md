@@ -1,7 +1,8 @@
 # 0008. Augments estilo roguelike
 
 - Data: 2026-12-15 (decidida pelo usuário, item M3 do `ROADMAP.md`)
-- Situação: aceita
+- Situação: aceita. Os modos `aug1v1` e `aug2v2` foram substituídos pela opção da sala, veja
+  `0012-augments-option.md`
 
 ## Contexto
 
