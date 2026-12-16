@@ -15,4 +15,5 @@ packages:
   - client/
   - bot/
   - tests/
+  - workers/signal/
 shellEmulator: true

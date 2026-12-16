@@ -11,7 +11,8 @@ import { botProfileOf } from "../arenaBots.ts";
 import { ArenaMaps, freeSpotNear } from "../arenaMaps.ts";
 import type { ArenaOvertime, ArenaRoundView, ArenaRules } from "../arenaRules.ts";
 import { ARENA_ROUND_COUNTDOWN, type ArenaRoundPlayer, type ArenaRoundResult, type ArenaTeam } from "../arenaTypes.ts";
-import { updateAugments } from "../augmentEffects.ts";
+import { grantNewAugments, updateAugments } from "../augmentEffects.ts";
+import type { AugmentEvent } from "../augments.ts";
 import { BotManager } from "./bots/botManager.ts";
 
 /** Teams of 1 are every player for itself, and the map grows with the team size */
@@ -165,6 +166,8 @@ export class ArenaGame extends Game {
      * The levels do not change in the overtime, it is decided by surviving.
      */
     override onPlayerKilled(player: Player, killer: Player | undefined, params: DamageParams) {
+        this._reportKill(player, killer);
+
         const levels = this.rules.levels;
         if (!levels || this.over || this._overtimeTeams) return;
         if (!killer || !this._slotByPlayer.has(killer) || !this._slotByPlayer.has(player)) return;
@@ -179,6 +182,36 @@ export class ArenaGame extends Game {
         if (def?.type === "melee" && params.damageType === GameConfig.DamageType.Player) {
             this._levels.set(player, Math.max(0, this.levelOf(player) - levels.meleeDeathPenalty));
         }
+    }
+
+    /** called for what the augment triggers count (a kill, the overtime), only in a match with augments */
+    onAugmentEvent: (event: AugmentEvent) => void = () => {};
+
+    /** the id of the player in the match (`ArenaRoundPlayer.id`), undefined for someone out of it (a zombie) */
+    arenaIdOf(player: Player): string | undefined {
+        const slot = this._slotByPlayer.get(player);
+        return slot === undefined ? undefined : this.arenaPlayers[slot].id;
+    }
+
+    /** a kill against another team is a kill for the killer and a death for the victim; none in the overtime */
+    private _reportKill(victim: Player, killer: Player | undefined) {
+        if (!this.rules.augments || this.over || this._overtimeTeams) return;
+        const victimId = this.arenaIdOf(victim);
+        if (victimId === undefined) return;
+        this.onAugmentEvent({ on: "kill", killer: killer ? this.arenaIdOf(killer) : undefined, victim: victimId });
+    }
+
+    /**
+     * The augments of a player changed in the middle of the round: its list is kept for the next
+     * respawn and, if it is alive, the new ones are given to it now. The ones it already had are not
+     * applied again (see `grantNewAugments`).
+     */
+    setAugments(id: string, augments: string[]) {
+        const slot = this.arenaPlayers.findIndex((p) => p.id === id);
+        if (slot === -1) return;
+        this.arenaPlayers[slot].augments = [...augments];
+        const player = [...this._slotByPlayer].find(([, s]) => s === slot)?.[0];
+        if (player && !player.dead) grantNewAugments(player, augments);
     }
 
     /**
@@ -240,8 +273,10 @@ export class ArenaGame extends Game {
         const spawnCenter = this._getTeamSpawnCenter(team);
         return this.map.getRandomSpawnPos(
             () => v2.add(spawnCenter, util.randomPointInCircle(6)),
+            // the player stands where it joined, and that must not make its own team spawn look crowded
             player.group,
             player.team,
+            player,
         );
     }
 
@@ -327,6 +362,8 @@ export class ArenaGame extends Game {
      */
     private _startOvertime(teams: ArenaTeam[], overtime: ArenaOvertime) {
         this._overtimeTeams = teams;
+        // the choices still open are decided for the players, the overtime offers nothing else
+        if (this.rules.augments) this.onAugmentEvent({ on: "overtime" });
         const fights = (player: Player) => teams.includes(this.getArenaTeam(player) as ArenaTeam);
 
         // before anybody comes back, so they come back inside the first safe zone

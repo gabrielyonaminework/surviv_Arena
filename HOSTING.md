@@ -266,7 +266,10 @@ If you've done everything correctly, you should be able to access the server at 
 ### Hosting the arena at home (optional)
 
 Friends can join an arena room hosted on your home connection through `http://<your public ip>:3000`
-(the port served by `Caddyfile`, forwarded on your router). Two optional settings in
+(the port served by `Caddyfile`, forwarded on your router). The invite link is `http://<your public ip>:3000/?arena=<ROOMCODE>#s=<SECRET>`:
+the room code has 8 characters, and the secret after the `#` is made in the host's browser and never sent to a
+server (the signaling only gets a hash of it), so a guest who knows only the room code is refused. Copy the whole
+link from the lobby. Two optional settings in
 `survev-config.hjson` take away the two chores of a home connection. Both are off by default.
 
 **The public IP changes.** The arena invite link uses `arenaPublicUrl`. Instead of editing it by hand and
@@ -306,11 +309,80 @@ The API asks the router for a 12 h lease (`leaseSeconds`), renews it every 6 h, 
 router does not answer, and removes the mapping when you stop the API with Ctrl+C or SIGTERM. It maps only
 `externalPort` over TCP to this machine and never changes other mappings. If the router already has that
 port mapped to another machine, it refuses and the API logs a warning. If you opened the port by hand on the
-router, leave `arenaUpnp` off. If discovery fails (VPN or virtual network adapters), set `gatewayUrl` to the
+router, leave `arenaUpnp` off. The search for the router goes out of every local network adapter (VPN and virtual adapters included), so it needs no help in most cases. If discovery still fails, set `gatewayUrl` to the
 router description address, for example `http://192.168.0.1:5000/rootDesc.xml`.
 
 UPnP needs to be enabled on the router, and a router behind CGNAT (a shared provider address) cannot be
 reached from the internet either way.
+
+### Signaling on Cloudflare (optional)
+
+The arena game itself always runs peer to peer. What the host and the guests need from a server is only the
+signaling (room codes and the WebRTC offers and answers), plus the page. `workers/signal` is that signaling as a
+Cloudflare Worker with one Durable Object per room: nobody has to open a port on a router, and the guest only
+needs the link. It speaks the same protocol as `server/src/arenaSignal.ts`, so the local server above still
+works and stays the default. Design and reasons: `docs/design/networking.md` (path E).
+
+The client picks the transport with the query of the page (the invite link carries it, so a guest follows the
+host):
+
+| Query | Transport |
+|---|---|
+| nothing, or `?signal=http` | the local server (`/arena_signal`) |
+| `?signal=worker&signalUrl=wss://<worker>/signal` | the Worker |
+| `?signal=trystero` | [Trystero](https://github.com/dmotz/trystero) over the public Nostr relays (plan B, no server of ours) |
+| `?signal=trystero&signalUrl=ws://<host>:<port>` | Trystero over a relay of your own (`@trystero-p2p/ws-relay`) |
+
+Trystero needs no account and no server of the project, but it depends on public relays that nobody guarantees, and
+it opens one extra WebRTC link between the peers of a room for the handshakes. The room is protected by the secret
+of the invite link (it is the room password, so a wrong or missing secret ends as "Room not found" after 20 s). To
+try it with a relay on this computer, run the one that ships with the library (Node 22 or newer, `ws` installed):
+
+```js
+import { createWsRelayServer } from "@trystero-p2p/ws-relay/server";
+const relay = createWsRelayServer({ port: 9601, host: "127.0.0.1" });
+await relay.ready;
+```
+
+and open `http://127.0.0.1:3000/?signal=trystero&signalUrl=ws%3A%2F%2F127.0.0.1%3A9601`.
+
+**Try it on this computer (no Cloudflare account, no login).** Wrangler runs the Worker locally on port 8787:
+
+```sh
+pnpm install
+pnpm -C workers/signal dev        # Worker at ws://127.0.0.1:8787/signal
+pnpm dev:api
+pnpm dev:client
+# open the client with the Worker, create a room and open the invite link in another tab
+# http://127.0.0.1:3000/?signal=worker&signalUrl=ws%3A%2F%2F127.0.0.1%3A8787%2Fsignal
+pnpm -C workers/signal test       # tests of the Worker, they run in the Workers runtime (Miniflare)
+pnpm -C workers/signal typecheck
+```
+
+The local Worker only accepts pages from the origins in `ALLOWED_ORIGINS` of `workers/signal/wrangler.toml`
+(`http://127.0.0.1:4500` and `http://localhost:4500` by default). Add the origin of your client there if it
+runs on another port.
+
+**Deploy it (needs the Cloudflare account of the project, nothing here runs without it).** `wrangler.toml` has
+no account id and no secret on purpose.
+
+1. Create the Cloudflare account of the project (the free plan is enough) and note the account id on the
+   dashboard. Durable Objects on the free plan need SQLite classes, which `wrangler.toml` already uses.
+2. Log in from this computer with `pnpm -C workers/signal exec wrangler login`. For CI, create an API token with
+   the "Edit Cloudflare Workers" permission and give it to the job as `CLOUDFLARE_API_TOKEN`, with the account
+   id as `CLOUDFLARE_ACCOUNT_ID`. Keep both out of the repository.
+3. Put the origin of the hosted client in `ALLOWED_ORIGINS` (`wrangler.toml`), for example
+   `https://surviv-arena.pages.dev`. A page from any other origin is refused.
+4. Deploy: `pnpm -C workers/signal deploy`. Wrangler prints the address,
+   `https://surviv-arena-signal.<account>.workers.dev`. Check `https://<that address>/health`, it answers `ok`.
+5. Build the client for it, so the Worker becomes the default transport and invite links need no extra query:
+   `VITE_ARENA_SIGNAL_URL=wss://surviv-arena-signal.<account>.workers.dev/signal pnpm -C client build`.
+   Anyone can still add `?signal=http` to use the local server.
+
+Limits worth knowing: a socket may send 200 messages a second and 16 kB each, an address may open 30 sockets and
+create 10 rooms a minute, a socket that does not say `host` or `join` within 30 s is closed, and a room is
+closed 6 hours after it was created. The free plan has a daily request quota, check the current numbers on the
+Cloudflare pricing page before counting on it.
 
 ### Bot setup (optional)
 

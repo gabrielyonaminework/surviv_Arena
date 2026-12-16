@@ -2210,7 +2210,8 @@ export class GameMap {
         return this.getRandomSpawnPos(getPos, group, team);
     }
 
-    getRandomSpawnPos(getPos: () => Vec2, group?: Group, team?: Team): Vec2 {
+    /** `self` is a player that is being moved: it already stands somewhere and does not crowd its own new spot */
+    getRandomSpawnPos(getPos: () => Vec2, group?: Group, team?: Team, self?: Player): Vec2 {
         let pos = getPos();
 
         this.trySpawn(
@@ -2224,6 +2225,7 @@ export class GameMap {
 
                 for (let i = 0; i < this.game.playerBarn.livingPlayers.length; i++) {
                     const player = this.game.playerBarn.livingPlayers[i];
+                    if (player === self) continue;
                     if (group && player.groupId === group.id) continue;
                     if (team && player.teamId === team.id) continue;
 

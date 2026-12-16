@@ -14,6 +14,7 @@ import { Account } from "./account.ts";
 import { Ambiance } from "./ambiance.ts";
 import { api } from "./api.ts";
 import { ARENA_INVITE_PARAM, ArenaUi } from "./arena/arenaUi.ts";
+import { secretFromHash } from "./arena/signal/arenaInvite.ts";
 import { AudioManager } from "./audioManager.ts";
 import { type ConfigKey, ConfigManager, type ConfigType, type NameTagMode } from "./config.ts";
 import { device } from "./device.ts";
@@ -464,14 +465,16 @@ export class Application {
         const params = new URLSearchParams(window.location.search);
         const room = params.get(ARENA_INVITE_PARAM);
         if (room) {
+            // the secret of the invite is in the # part, keep it out of the address bar and the history
+            const secret = secretFromHash(window.location.hash);
             params.delete(ARENA_INVITE_PARAM);
             const search = params.toString();
             window.history.replaceState(
                 null,
                 "",
-                `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`,
+                `${window.location.pathname}${search ? `?${search}` : ""}`,
             );
-            this.arena.joinRoom(room);
+            this.arena.joinRoom(room, secret);
         }
 
         // development only: ?arenaMap=<id>&bots=N walks a map alone (or with bots), see ArenaUi.openTraining
