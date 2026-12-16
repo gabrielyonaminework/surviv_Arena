@@ -236,6 +236,27 @@ jogador montar e guardar os seus próprios conjuntos e escolher qual usar na sal
   o botão mostra "connecting..." e guarda o clique. PR #6, commit 84de4753
 - [ ] TURN para redes com NAT restritivo (adiado: hoje só o STUN do Google)
 
+## Distribuição
+
+### D1. App Windows portátil e conexão sem configuração
+
+Objetivo: quem abre o executável já vê o lobby e fica pronto para receber conexões, igual para qualquer pessoa, com o menor
+custo e a maior segurança. O app descobre e mostra o convite, com botão de copiar. Hoje os amigos entram por
+`http://<IP público>:3000` (UPnP no roteador) e a abertura expira.
+
+Situação: **aguardando decisão** do usuário. Só a pesquisa e o desenho existem, em `docs/design/networking.md`
+(diagnóstico do UPnP, arquiteturas A a F, tabela comparativa, recomendação, fatias de entrega e decisões). Nenhum código mudou.
+
+- Achado: o UPnP do roteador responde; o cliente de `server/src/api/upnp.ts` não acha o roteador porque o multicast SSDP sai
+  pela interface errada (adaptadores virtuais). Conserto proposto: busca por interface (fatia 1, independe das decisões).
+- Recomendação (a decidir): cliente estático em HTTPS + sinalização mínima em Cloudflare Workers/Durable Objects + STUN, com
+  TURN só se medir necessidade; casca de app em duas etapas (PWA, depois Tauri se pedirem o `.exe`). Plano B: Trystero.
+- Em aberto (decisão do usuário): caminho principal, dono da conta Cloudflare, forma do app, assinatura de código, TURN,
+  privacidade do IP. A tabela está na seção 7 do documento.
+- Substitui o item "TURN para redes com NAT restritivo" do backlog técnico, se o caminho E for escolhido.
+- Critério de pronto (depois da decisão): um anfitrião abre o app, copia o convite e um convidado de outra rede entra pelo
+  navegador sem ninguém mexer em roteador ou firewall.
+
 ## Ordem sugerida
 
 Já feitos: Q1, F2, F1, M1, M2, M3, F3 e F4 (ver "Feito"). O que falta, nesta ordem:
