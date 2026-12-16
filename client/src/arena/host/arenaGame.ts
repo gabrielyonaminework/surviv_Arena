@@ -240,8 +240,10 @@ export class ArenaGame extends Game {
         const spawnCenter = this._getTeamSpawnCenter(team);
         return this.map.getRandomSpawnPos(
             () => v2.add(spawnCenter, util.randomPointInCircle(6)),
+            // the player stands where it joined, and that must not make its own team spawn look crowded
             player.group,
             player.team,
+            player,
         );
     }
 
