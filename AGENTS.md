@@ -72,8 +72,10 @@ Detalhes em `CONTRIBUTING.md`. Resumo:
 - Quadro do trabalho: [surviv_Arena Roadmap](https://github.com/users/joaoevalente97/projects/2)
   (GitHub Projects). Colunas `A fazer` -> `Em andamento` -> `Em PR` -> `Feito`; campos `Tipo` e
   `Branch`. Ao pegar um item, mova o cartão para `Em andamento` e preencha `Branch`; ao abrir o PR,
-  `Em PR`; depois do merge, `Feito`. Enquanto as Issues estiverem desligadas, os cartões são
-  rascunhos: o quadro vale como fonte de quem está fazendo o quê. Com `gh`:
+  `Em PR`; depois do merge, `Feito`. As Issues estão ligadas: cada item aberto do `ROADMAP.md` é uma
+  issue (o número fica ao lado do título no roadmap) e o cartão do quadro é essa issue. A issue e o quadro
+  dizem quem está fazendo o quê. Item novo: abra a issue pelo template "Item do roadmap" e ponha o número no
+  `ROADMAP.md`. Com `gh`:
   `gh project item-list 2 --owner joaoevalente97` (o token precisa do escopo `project`).
 - Parta sempre de `origin/dev` e use um `git worktree` por item, para não misturar o trabalho de agentes.
 - Depois do CI verde, quem abriu o PR faz o merge (merge commit) e apaga a branch. Revisão por outro
