@@ -1,5 +1,6 @@
 import dgram from "node:dgram";
 import { isIP } from "node:net";
+import os from "node:os";
 
 /**
  * Minimal UPnP IGD client (SSDP discovery + SOAP), only what the home hosting needs:
@@ -35,6 +36,8 @@ export interface UpnpOptions {
     /** SSDP target, only changed by tests */
     ssdpHost?: string;
     ssdpPort?: number;
+    /** local addresses to send the search from, found automatically when unset (tests set it) */
+    interfaces?: string[];
 }
 
 export interface PortMapping {
@@ -65,6 +68,22 @@ function isLocalNetworkHost(host: string): boolean {
     return false;
 }
 
+/** IPv4 addresses of the active LAN adapters (private ranges only, no loopback or link-local) */
+export function localInterfaceAddresses(): string[] {
+    const found = new Set<string>();
+    for (const list of Object.values(os.networkInterfaces())) {
+        for (const info of list ?? []) {
+            if (
+                info.family === "IPv4" && !info.internal && isLocalNetworkHost(info.address)
+                && !info.address.startsWith("169.254.")
+            ) {
+                found.add(info.address);
+            }
+        }
+    }
+    return [...found];
+}
+
 function xmlEscape(value: string) {
     return value.replace(/[<>&"']/g, (c) => `&#${c.charCodeAt(0)};`);
 }
@@ -78,17 +97,35 @@ export class UpnpClient {
 
     constructor(readonly options: UpnpOptions) {}
 
+    /**
+     * Sends the SSDP search once from every interface address and keeps the first answer. The
+     * system picks one interface for multicast by route metric, and with virtual adapters (VPN, WSL,
+     * Hyper-V) that is often not the one the router is on, so a single search finds nothing.
+     */
     private discoverLocation(): Promise<string> {
         const host = this.options.ssdpHost ?? "239.255.255.250";
         const port = this.options.ssdpPort ?? 1900;
+        const addresses = this.options.interfaces ?? localInterfaceAddresses();
+        const search = [
+            "M-SEARCH * HTTP/1.1",
+            `HOST: ${host}:${port}`,
+            "MAN: \"ssdp:discover\"",
+            "MX: 2",
+            `ST: ${SEARCH_TARGET}`,
+            "",
+            "",
+        ].join("\r\n");
         return new Promise((resolve, reject) => {
-            const socket = dgram.createSocket("udp4");
+            const sockets: dgram.Socket[] = [];
+            // sockets that could not start (no address, bind or send error); all of them failing is an error
+            let failed = 0;
+            let lastError: Error | undefined;
             let done = false;
             const finish = (err?: Error, location?: string) => {
                 if (done) return;
                 done = true;
                 clearTimeout(timer);
-                socket.close();
+                for (const socket of sockets) socket.close();
                 if (err) reject(err);
                 else resolve(location!);
             };
@@ -96,28 +133,34 @@ export class UpnpClient {
                 () => finish(new UpnpError("no UPnP gateway answered")),
                 this.options.timeoutMs,
             );
-            socket.on("error", (err) => finish(err));
-            socket.on("message", (msg) => {
-                const location = /^location:\s*(\S+)/im.exec(msg.toString("utf8"))?.[1];
-                if (location) finish(undefined, location);
-            });
-            // shortcut: multicast leaves through the default network adapter only; set
-            // arenaUpnp.gatewayUrl when the router sits behind another one (VPN, virtual adapters)
-            const search = [
-                "M-SEARCH * HTTP/1.1",
-                `HOST: ${host}:${port}`,
-                "MAN: \"ssdp:discover\"",
-                "MX: 2",
-                `ST: ${SEARCH_TARGET}`,
-                "",
-                "",
-            ].join("\r\n");
-            socket.send(search, port, host, (err) => {
-                if (err) finish(err);
-            });
+            const fail = (err: Error) => {
+                failed++;
+                lastError = err;
+                if (failed === addresses.length) finish(lastError);
+            };
+            if (!addresses.length) return finish(new UpnpError("no network interface to search from"));
+            for (const address of addresses) {
+                const socket = dgram.createSocket("udp4");
+                sockets.push(socket);
+                socket.on("error", fail);
+                socket.on("message", (msg) => {
+                    const location = /^location:\s*(\S+)/im.exec(msg.toString("utf8"))?.[1];
+                    if (location) finish(undefined, location);
+                });
+                socket.bind(0, address, () => {
+                    if (done) return;
+                    try {
+                        socket.setMulticastInterface(address);
+                    } catch (err) {
+                        return fail(err as Error);
+                    }
+                    socket.send(search, port, host, (err) => {
+                        if (err) fail(err);
+                    });
+                });
+            }
         });
     }
-
     private async loadGateway(): Promise<Gateway> {
         const location = this.options.gatewayUrl || await this.discoverLocation();
         const locationUrl = new URL(location);
