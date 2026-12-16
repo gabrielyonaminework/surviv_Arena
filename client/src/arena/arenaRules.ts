@@ -431,6 +431,25 @@ const GUNGAME_AUGMENTS: ArenaAugmentModeRules = {
     exclude: ["smg_damage", "rifle_damage", "shotgun_damage", "death_blast"],
 };
 
+/**
+ * Augments of the story: one choice at the start of the mission and one for each checkpoint (today the
+ * steps of the mission: the market and the supply crates), at most 3. There is no clock: the choice stays on
+ * the screen until the player makes it, the game does not stop and there are zombies. The squad sees what
+ * each one picked, there is no human opponent to hide it from. Left out: Bloodlust (every zombie would heal
+ * 25: it farms them), Blast Ward (no zombie explodes yet) and Adrenaline Rush (the adrenaline fades in
+ * seconds if given in the middle of a mission); Fleet Foot and Regeneration are capped at 2 (the runner
+ * zombie moves at 95% of the speed of a player and the stretch between hordes loses its tension).
+ */
+const STORY_AUGMENTS: ArenaAugmentModeRules = {
+    normal: {
+        triggers: [{ on: "start", picks: 1 }, { on: "checkpoint", picks: 1 }],
+        maxPicks: 3,
+        limits: { fleet: 2, regen: 2 },
+        teamSees: true,
+    },
+    exclude: ["bloodlust", "blast_ward", "adrenaline"],
+};
+
 /** What the augments check of a mode to leave out what would break it (`AugmentDef.needs` and `forbids`) */
 export function modeCapabilities(rules: ArenaRules): ModeCapability[] {
     const capabilities: ModeCapability[] = [rules.respawn.type === "none" ? "noRespawn" : "respawn"];
@@ -507,6 +526,7 @@ function storyRules(): ArenaRules {
         gas: false,
         roundsToWin: 1,
         noBots: true,
+        augmentModes: STORY_AUGMENTS,
         victory: () => undefined,
     };
 }

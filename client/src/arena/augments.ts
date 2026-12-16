@@ -49,7 +49,9 @@ export type AugmentTrigger =
     /** every `every` kills against other teams, of the player or of its whole team (each member is offered) */
     | { on: "kills"; every: number; picks: number; scope: "player" | "team"; max?: number }
     /** every `every` deaths of the player (helps who is losing) */
-    | { on: "deaths"; every: number; picks: number; max?: number };
+    | { on: "deaths"; every: number; picks: number; max?: number }
+    /** each time the squad reaches a checkpoint of the map (the story), for every player */
+    | { on: "checkpoint"; picks: number };
 
 /** What a mode has that makes an augment fit it or not (see `AugmentDef.needs` and `forbids`) */
 export type ModeCapability =
@@ -79,6 +81,11 @@ export interface ArenaAugmentRules {
     pickSeconds?: number;
     /** most choices a player can have in a match, whatever the triggers say */
     maxPicks: number;
+    /**
+     * the players of a team see the augments each one picked (not the options), for the co-op mode where
+     * there is no human opponent to hide them from
+     */
+    teamSees?: boolean;
     /** the augments this mode offers: the catalog without what does not fit the mode (`augmentPool`) */
     pool: AugmentId[];
     /** lower limit of stacks than the `max` of the augment, in this mode */
@@ -375,11 +382,15 @@ export interface ArenaAugmentView {
     seconds?: number;
     /** choices waiting after this one */
     queued?: number;
+    /** what the others of the team picked, by player id, only in a mode where the team sees it (`teamSees`) */
+    mates?: Record<string, string[]>;
 }
 
 /** What happened in the round that the triggers of the augments count (see `AugmentDraft.event`) */
 export type AugmentEvent =
     | { on: "kill"; killer?: string; victim: string }
+    /** the squad reached a checkpoint of the map */
+    | { on: "checkpoint" }
     /** the overtime starts: nobody is offered anything else */
     | { on: "overtime" };
 
@@ -475,8 +486,12 @@ export class AugmentDraft {
         }
     }
 
-    /** `picks` more choices for each player (up to `maxPicks`): one opens now, the rest wait their turn */
+    /**
+     * `picks` more choices for each player (up to `maxPicks`): one opens now, the rest wait their turn.
+     * Returns the players that got at least one.
+     */
     offer(playerIds: readonly string[], picks = 1, seconds?: number) {
+        const got: string[] = [];
         for (const id of playerIds) {
             for (let i = 0; i < picks; i++) {
                 const limit = this.rules?.maxPicks ?? Infinity;
@@ -484,11 +499,13 @@ export class AugmentDraft {
                 const queue = this.waiting.get(id) ?? [];
                 queue.push(seconds);
                 this.waiting.set(id, queue);
+                if (!got.includes(id)) got.push(id);
                 if (!this.current.has(id)) this.open(id);
                 // one too many: the oldest is decided for the player
                 if (this.pending(id) > AUGMENT_MAX_PENDING) this.take(id);
             }
         }
+        return got;
     }
 
     /** the player takes one of its options. Returns false for anything else */
@@ -550,7 +567,7 @@ export class AugmentDraft {
      */
     event(event: AugmentEvent, roster: readonly AugmentRosterEntry[]): string[] {
         const rules = this.rules;
-        if (!rules || event.on !== "kill") return [];
+        if (!rules || event.on === "overtime") return [];
         const teamOf = (id: string) => roster.find((p) => p.id === id)?.team;
         const offered = new Set<string>();
 
@@ -560,9 +577,15 @@ export class AugmentDraft {
             return n % every === 0 && (max === undefined || n / every <= max);
         };
         const give = (ids: readonly string[], picks: number) => {
-            this.offer(ids, picks, rules.pickSeconds);
-            for (const id of ids) offered.add(id);
+            for (const id of this.offer(ids, picks, rules.pickSeconds)) offered.add(id);
         };
+
+        if (event.on === "checkpoint") {
+            for (const trigger of rules.triggers) {
+                if (trigger.on === "checkpoint") give(roster.map((p) => p.id), trigger.picks);
+            }
+            return [...offered];
+        }
 
         rules.triggers.forEach((trigger, i) => {
             if (trigger.on === "kills" && event.killer !== undefined) {

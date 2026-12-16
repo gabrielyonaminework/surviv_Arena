@@ -101,6 +101,8 @@ const CSS = `
 #arena-root .arena-kitbar .arena-btn.small { font-size: 13px; padding: 4px 10px; opacity: 0.85; }
 #arena-root .arena-kitlist { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; background: rgba(0,0,0,0.7); border-radius: 5px; padding: 6px; }
 #arena-root .arena-kitlist .arena-btn.small { opacity: 1; text-align: left; }
+#arena-root .arena-augs.mates { color: #9fd3ff; }
+#arena-root .arena-augs.mates.hud { top: 128px; white-space: normal; max-width: 90vw; text-align: center; }
 #arena-root .arena-augpick { background: rgba(0,0,0,0.78); border-radius: 6px; padding: 12px 16px; text-align: center; pointer-events: auto; margin: 10px 0; }
 #arena-root .arena-augpick.float { position: absolute; top: 20%; left: 50%; transform: translateX(-50%); width: min(620px, 94vw); box-sizing: border-box; }
 #arena-root .arena-augpick h3 { margin: 0 0 8px; font-size: 20px; color: #ffd54a; }
@@ -937,6 +939,22 @@ export class ArenaUi {
      * The augments of this player only: the choice between the rounds (1 of 3 cards) and the list
      * of what it has. Both come from `session.augments`, which the host fills for this player alone.
      */
+    /** what the squad picked, in the modes where the team sees it (the story): the host sends it to the players of the team only */
+    private renderMates(s: ArenaSession, float: boolean) {
+        const mates = s.augments.mates;
+        if (!mates) return "";
+        const lines = Object.entries(mates).flatMap(([id, picks]) => {
+            if (picks.length === 0) return [];
+            const name = s.state.players.find((p) => p.id === id)?.name ?? id;
+            const counts = new Map<string, number>();
+            for (const pick of picks) counts.set(pick, (counts.get(pick) ?? 0) + 1);
+            const names = [...counts].map(([aug, n]) => `${esc(getAugment(aug)?.name ?? aug)}${n > 1 ? ` x${n}` : ""}`);
+            return [`${esc(name)}: ${names.join(", ")}`];
+        });
+        if (lines.length === 0) return "";
+        return `<div class="arena-augs mates ${float ? "hud" : ""}">Squad · ${lines.join(" | ")}</div>`;
+    }
+
     /** seconds left of the choice in the middle of a round (it counts from when the host sent it), undefined: no limit */
     private augmentSecondsLeft(s: ArenaSession) {
         const { seconds, offer } = s.augments;
@@ -950,11 +968,13 @@ export class ArenaUi {
 
         const counts = new Map<string, number>();
         for (const id of picked) counts.set(id, (counts.get(id) ?? 0) + 1);
-        const list = counts.size > 0
+        const own = counts.size > 0
             ? `<div class="arena-augs ${float ? "hud" : ""}">Augments: ${
                 [...counts].map(([id, n]) => `${esc(getAugment(id)?.name ?? id)}${n > 1 ? ` x${n}` : ""}`).join(" · ")
             }</div>`
             : "";
+
+        const list = own + this.renderMates(s, float);
 
         const phase = s.state.phase;
         if ((phase !== "intermission" && phase !== "playing") || !offer) return list;
@@ -1014,7 +1034,10 @@ export class ArenaUi {
         countdown: number,
         board: ArenaScoreboard | undefined,
     ) {
-        if (isStoryMode(state.mode)) return this.renderStoryHud(state);
+        if (isStoryMode(state.mode)) {
+            return this.renderStoryHud(state)
+                + (this.session ? this.renderAugments(this.session, countdown, true) : "");
+        }
         const rules = getArenaRules(state.mode);
         const score = (team: ArenaTeam) => {
             const levels = rules.levels;

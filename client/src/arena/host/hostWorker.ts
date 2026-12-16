@@ -89,7 +89,7 @@ self.onmessage = (e: MessageEvent<ToWorkerMsg>) => {
                     post({ t: "roundOver", round, winner });
                 };
                 if (isStoryMode(msg.mode)) {
-                    const story = new StoryGame(id, round, msg.players, onRoundOver);
+                    const story = new StoryGame(id, round, msg.players, onRoundOver, msg.augments);
                     story.onStoryStatus = (status) => post({ t: "story", round, status });
                     game = story;
                 } else {

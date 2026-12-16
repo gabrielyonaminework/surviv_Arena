@@ -632,8 +632,8 @@ describe("Augment effects", () => {
 describe("Augment catalog by mode", () => {
     const augmentModes = ArenaModes.filter(modeHasAugments);
 
-    test("The modes of the lobby that accept the option are the rounds, the deathmatches and the Gungame", () => {
-        expect(augmentModes).toEqual(["1v1", "2v2", "3v3", "1v1v1", "dm", "tdm", "gungame"]);
+    test("The modes of the lobby that accept the option: the rounds, the deathmatches, the Gungame and the story", () => {
+        expect(augmentModes).toEqual(["1v1", "2v2", "3v3", "1v1v1", "dm", "tdm", "gungame", "story"]);
     });
 
     test("The capabilities come from the rules of the mode", () => {

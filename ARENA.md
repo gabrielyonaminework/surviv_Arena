@@ -336,8 +336,21 @@ fora do catálogo nele. Valores iniciais, a afinar no playtest:
   `limits` (teto de níveis). `augmentPool` calcula o catálogo do modo; um teste percorre todos os modos.
 - **Bots** sorteiam ao acaso na hora, sem relógio, em todo gatilho.
 
-Hoje aceitam a opção o 1v1, o 2v2, o 3v3, o 1v1v1, o Deathmatch, o Team Deathmatch e o Gungame (a história e
-o perfil CAOS entram nos próximos PRs do M3b). Decisões em
+**História (co-op):** 1 escolha no começo da missão e 1 em cada checkpoint (máx. 3). Hoje os checkpoints são
+os passos da missão: chegar ao mercado e quebrar as 4 caixas (`StoryGame` avisa com `augmentEvent`
+`checkpoint`; com o M5 viram as salas seguras). **Sem relógio:** a faixa "Augment ready" fica até o jogador
+clicar, o jogo não para e há zumbis; como a história não tem janela antes da partida, a primeira escolha já
+vem dentro da missão. Cada jogador sorteia as suas 3 opções e escolhe a sua; o gatilho é do grupo. **Os
+colegas veem as escolhas uns dos outros** (`teamSees`: linha "Squad · nome: augment" no HUD; as opções
+continuam secretas), porque não há adversário humano a esconder. Fora do catálogo: Bloodlust (cada zumbi
+curaria 25), Blast Ward (nenhum zumbi explode ainda) e Adrenaline Rush (some em segundos); Fleet Foot e
+Regeneration com teto 2. **Efeitos contra zumbis:** o efeito de dano mora no `damage` de quem recebe, então
+cada `ZombiePlayer` entra no gancho (`hookAugmentTarget`) quando a sala tem augments: bônus de dano,
+Vampirism, Frostbite, fogo e Death Blast agora valem contra zumbi (a IA do zumbi respeita a lentidão). Medida
+com 60 zumbis vivos: cerca de 0,3 ms a mais por tick (1,3 para 1,6 ms; o tick tem 10 ms).
+
+Hoje aceitam a opção o 1v1, o 2v2, o 3v3, o 1v1v1, o Deathmatch, o Team Deathmatch, o Gungame e a história
+(o perfil CAOS entra no PR 4 do M3b). Decisões em
 `docs/decisions/0008-augments.md` (o catálogo e as regras da v1) e `docs/decisions/0012-augments-option.md`
 (a opção da sala); o desenho completo em `docs/design/augments-modes.md`; o estudo dos efeitos que o
 motor já tem e das ideias que ficaram para depois, em `docs/design/augments-effects.md`.

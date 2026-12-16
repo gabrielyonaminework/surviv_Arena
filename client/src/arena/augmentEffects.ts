@@ -125,6 +125,15 @@ export function applyAugments(player: Player, picked: readonly string[]) {
 }
 
 /**
+ * Makes a player without augments (a zombie) a target of the augments of the others: the effects of the
+ * damage live in the `damage` of who receives it, so the bonus damage, the lifesteal, the slow, the fire
+ * and Death Blast only work against a player that was hooked.
+ */
+export function hookAugmentTarget(player: Player) {
+    applyAugments(player, []);
+}
+
+/**
  * Gives one more augment to a player in the middle of its life (a choice made during the match). Only
  * the new one is added: what the player already has keeps going, so Second Wind is not recharged, the
  * burn is not put out and the time of the last Death Blast is not forgotten. What an augment gives at

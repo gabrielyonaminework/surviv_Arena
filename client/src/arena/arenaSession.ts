@@ -777,6 +777,9 @@ export class ArenaHostSession extends ArenaSession {
         this.applyNextKits();
         // who did not choose in time gets one of its options
         this.draft.autoPick();
+        // a mode with no window before the match (the story) offers the first choice inside the round, with no clock
+        const start = this.rules.augments?.triggers.find((t) => t.on === "start");
+        if (round === 1 && start && !hasStartWindow(this.rules)) this.offerAugments(this.playerIds, start.picks);
         const roundPlayers: ArenaRoundPlayer[] = this.state.players.map((p) => ({
             id: p.id,
             joinToken: randomToken(),
@@ -883,13 +886,28 @@ export class ArenaHostSession extends ArenaSession {
 
     /** the view of one player, to that player only (a bot has none: nobody is behind it) */
     private sendAugmentView(playerId: string) {
-        const view = this.draft.view(playerId);
+        const view = this.viewOf(playerId);
         if (playerId === this.youId) {
             this.setAugmentView(view);
             return;
         }
         const peer = this.peers.get(playerId);
         if (peer) this.sendCtl(peer, { t: "augments", view });
+    }
+
+    /**
+     * What the player may know: its own view and, where the team sees it (`teamSees`, the story), what the
+     * others of its team picked. Never the options of anybody else, and nobody of another team.
+     */
+    private viewOf(playerId: string): ArenaAugmentView {
+        const view = this.draft.view(playerId);
+        if (!this.rules.augments?.teamSees) return view;
+        const team = this.state.players.find((p) => p.id === playerId)?.team;
+        const mates: Record<string, string[]> = {};
+        for (const p of this.state.players) {
+            if (p.id !== playerId && p.team === team) mates[p.id] = this.draft.pickedBy(p.id);
+        }
+        return { ...view, mates };
     }
 
     private get playerIds() {
@@ -909,8 +927,9 @@ export class ArenaHostSession extends ArenaSession {
      * and the game gets its list of picks, which gives the new ones on the spot.
      */
     private afterAugmentChange(ids: readonly string[]) {
+        // where the team sees the picks of each other, a pick changes the view of everybody
+        for (const id of this.rules.augments?.teamSees ? this.playerIds : ids) this.sendAugmentView(id);
         for (const id of ids) {
-            this.sendAugmentView(id);
             if (this.state.phase === "playing") {
                 this.postWorker({ t: "setAugments", round: this.state.round, id, augments: this.draft.pickedBy(id) });
             }
@@ -1190,6 +1209,13 @@ export class ArenaGuestSession extends ArenaSession {
                     ...(Array.isArray(msg.view?.offer) ? { offer: msg.view.offer.map(String) } : {}),
                     ...(typeof msg.view?.seconds === "number" ? { seconds: msg.view.seconds } : {}),
                     ...(typeof msg.view?.queued === "number" ? { queued: msg.view.queued } : {}),
+                    ...(msg.view?.mates && typeof msg.view.mates === "object"
+                        ? {
+                            mates: Object.fromEntries(
+                                Object.entries(msg.view.mates).map(([id, picks]) => [id, picks.map(String)]),
+                            ),
+                        }
+                        : {}),
                 });
                 break;
             case "kick":

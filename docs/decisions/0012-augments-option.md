@@ -39,6 +39,10 @@ catálogo que se adapta ao modo e um perfil de caos. O desenho está em `docs/de
   nenhum; só o kit vai para o `localStorage`).
 - Até o PR 4 do M3b o perfil Caos roda as regras do Normal (só o catálogo de Gungame já muda: as exclusões
   "moles" caem no Caos); o que o diferencia chega com os augments de caos.
+- História (D6 a D8): escolha individual, o gatilho é do grupo; checkpoint = os passos da missão até o M5
+  ter salas seguras (D7); os colegas veem as escolhas uns dos outros, só na história (D8 b). Sem relógio,
+  o jogo não pausa. Bloodlust, Blast Ward e Adrenaline Rush ficam de fora; Fleet Foot e Regeneration com
+  teto 2. Os zumbis entram no gancho dos augments para os efeitos de dano valerem contra eles.
 - Valores desta fatia (afinar no playtest): Deathmatch, 1 antes e 1 a cada 5 abates (máx. 3); Team
   Deathmatch, 1 antes e 1 a cada 4 abates do time para cada jogador do time (máx. 4); Gungame, 1 antes e 1
   a cada 4 abates (máx. 3), sem os treinos por família e sem Death Blast, com o novo Gun Training; 15 s na
