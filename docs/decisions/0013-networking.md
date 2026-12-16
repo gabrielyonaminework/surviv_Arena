@@ -1,4 +1,4 @@
-# 0012. Conexão sem configuração: sinalização em Cloudflare, Trystero como plano B
+# 0013. Conexão sem configuração: sinalização em Cloudflare, Trystero como plano B
 
 - Data: 2026-12-15 (item D1 do `ROADMAP.md`, issue #24)
 - Situação: aceita

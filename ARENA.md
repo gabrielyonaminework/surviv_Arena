@@ -76,7 +76,7 @@ Rifleman (SCAR-H + MP220). Eles ficam em `client/src/arena/arenaTypes.ts` (`Aren
   `?signal=http|worker|trystero`: `http` é `server/src/arenaSignal.ts`, uma rota WebSocket `/arena_signal` no
   servidor de API (o padrão); `worker` é o Cloudflare Worker de `workers/signal/` (um Durable Object por sala);
   `trystero` usa relays do Trystero (plano B). Todos só repassam oferta, resposta e candidatos ICE dentro da sala.
-  Nenhum tráfego de jogo passa por eles. Decisão e passo a passo: `docs/decisions/0012-networking.md` e
+  Nenhum tráfego de jogo passa por eles. Decisão e passo a passo: `docs/decisions/0013-networking.md` e
   `HOSTING.md` ("Signaling on Cloudflare").
 - **Código do servidor no navegador**: `client/vite-plugins/arenaHostPlugin.ts` troca
   `server/src/config.ts` (que usa `fs`) por `client/src/arena/host/serverConfig.ts`. O
