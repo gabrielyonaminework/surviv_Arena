@@ -5,7 +5,7 @@
 
 import type { MapDefKey } from "../../../shared/defs/mapDefs.ts";
 import type { ArenaBotLevel } from "./arenaBots.ts";
-import type { ArenaAugmentView } from "./augments.ts";
+import type { ArenaAugmentView, AugmentRoomOption } from "./augments.ts";
 
 export type ArenaMode =
     | "1v1"
@@ -15,8 +15,6 @@ export type ArenaMode =
     | "dm"
     | "tdm"
     | "gungame"
-    | "aug1v1"
-    | "aug2v2"
     /** co-op mission against zombies, see `StoryGame` */
     | "story"
     /** only for development, see `ArenaModeRules.training`: not in the lobby */
@@ -31,8 +29,6 @@ export const ArenaModes: ArenaMode[] = [
     "dm",
     "tdm",
     "gungame",
-    "aug1v1",
-    "aug2v2",
     "story",
 ];
 
@@ -50,8 +46,6 @@ export const ArenaModeLabel: Record<ArenaMode, string> = {
     "dm": "Deathmatch",
     "tdm": "Team Deathmatch",
     "gungame": "Gungame",
-    "aug1v1": "Augments 1v1",
-    "aug2v2": "Augments 2v2",
     "story": "Story (co-op)",
     "training": "Training",
 };
@@ -65,8 +59,6 @@ export const ArenaModeTeamSize: Record<ArenaMode, number> = {
     "dm": 1,
     "tdm": 3,
     "gungame": 1,
-    "aug1v1": 1,
-    "aug2v2": 2,
     "story": 4,
     "training": 1,
 };
@@ -80,8 +72,6 @@ export const ArenaModeTeamCount: Record<ArenaMode, number> = {
     "dm": 4,
     "tdm": 2,
     "gungame": 4,
-    "aug1v1": 2,
-    "aug2v2": 2,
     "story": 1,
     "training": 4,
 };
@@ -271,6 +261,12 @@ export interface ArenaLobbyState {
     net?: Record<string, ArenaNetInfo>;
     hostPerf?: ArenaHostPerf;
     mode: ArenaMode;
+    /**
+     * The augments of the room (off, normal or chaos), picked by the host and seen by everybody.
+     * Only the options and picks of each player are secret. Missing means off. Use
+     * `lobbyRules` to read the rules of the room.
+     */
+    augments?: AugmentRoomOption;
     players: ArenaPlayerInfo[];
     /** people watching, they join every round as spectators */
     spectators: ArenaSpectatorInfo[];
@@ -323,7 +319,15 @@ export interface ArenaRoundPlayer {
 }
 
 export type ToWorkerMsg =
-    | { t: "startRound"; mode: ArenaMode; map: MapDefKey; round: number; players: ArenaRoundPlayer[] }
+    | {
+        t: "startRound";
+        mode: ArenaMode;
+        /** the augments of the room, off when missing */
+        augments?: AugmentRoomOption;
+        map: MapDefKey;
+        round: number;
+        players: ArenaRoundPlayer[];
+    }
     | { t: "open"; connId: number }
     | { t: "msg"; connId: number; data: ArrayBuffer }
     | { t: "close"; connId: number }

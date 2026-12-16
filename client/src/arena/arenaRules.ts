@@ -15,6 +15,7 @@ import { ArenaMaps } from "./arenaMaps.ts";
 import {
     ARENA_ROUNDS_TO_WIN,
     type ArenaKit,
+    type ArenaLobbyState,
     type ArenaMode,
     ArenaModeTeamCount,
     ArenaModeTeamSize,
@@ -24,7 +25,13 @@ import {
     getArenaKit,
 } from "./arenaTypes.ts";
 import { applyAugments } from "./augmentEffects.ts";
-import { AUGMENT_INTERMISSION } from "./augments.ts";
+import {
+    type ArenaAugmentModeRules,
+    type ArenaAugmentRules,
+    AUGMENT_INTERMISSION,
+    type AugmentRoomOption,
+    resolveAugmentRules,
+} from "./augments.ts";
 
 type InventoryItem = Parameters<Player["invManager"]["set"]>[0];
 
@@ -126,8 +133,14 @@ export interface ArenaRules {
     levels?: ArenaLevels;
     /** true: nothing is dropped by the dead and nothing is picked up or dropped (see `Game.allowsLoot`) */
     noLoot?: boolean;
-    /** the players choose an augment between rounds (see `augments.ts`) */
-    augments?: boolean;
+    /**
+     * What the mode accepts of the augments (see `augments.ts`), undefined: the mode has none and the
+     * lobby does not offer the option. This is what the mode declares, the rules the game follows are
+     * in `augments`, which `getArenaRules` fills in when the room turns the option on.
+     */
+    augmentModes?: ArenaAugmentModeRules;
+    /** how the augments run in this match, only with the room option on (see `getArenaRules`) */
+    augments?: ArenaAugmentRules;
     /** the lobby offers no bots */
     noBots?: boolean;
     /** seconds between a round and the next one, `ARENA_ROUND_INTERVAL` when undefined */
@@ -286,12 +299,6 @@ export function giveArenaKit(player: Player, arenaPlayer: ArenaRoundPlayer) {
     player.setDirty();
 }
 
-/** The kit plus the augments the player picked so far, for the modes with augments */
-export function giveAugmentKit(player: Player, arenaPlayer: ArenaRoundPlayer) {
-    giveArenaKit(player, arenaPlayer);
-    applyAugments(player, arenaPlayer.augments ?? []);
-}
-
 /** The round ends when one team (or nobody, a draw) is left alive */
 export function eliminationVictory(round: ArenaRoundView): ArenaRoundResult | undefined {
     if (round.aliveTeams.length > 1) return undefined;
@@ -352,10 +359,13 @@ function classicRules(mode: ArenaMode): ArenaRules {
     };
 }
 
-/** Same as the classic mode, plus 1 of 3 augments between the rounds (and a longer interval for it) */
-function augmentRules(mode: ArenaMode): ArenaRules {
-    return { ...classicRules(mode), loadout: giveAugmentKit, augments: true, intermission: AUGMENT_INTERMISSION };
-}
+/**
+ * Augments of the modes played in rounds: 1 of 3 between the rounds, `AUGMENT_INTERMISSION` seconds to
+ * choose. The first round has no choice.
+ */
+const ROUNDS_AUGMENTS: ArenaAugmentModeRules = {
+    normal: { triggers: [{ on: "intermission", picks: 1 }], chooseSeconds: AUGMENT_INTERMISSION },
+};
 
 /** Deathmatch and Team Deathmatch: a single round, respawn, no gas, the kills decide, a tie goes to overtime */
 function deathmatchRules(mode: ArenaMode): ArenaRules {
@@ -430,26 +440,62 @@ function trainingRules(): ArenaRules {
 
 /** The modes the lobby offers (and `training`, not offered). A new mode adds its entry here and its id to `ArenaMode` */
 export const ArenaModeRules: Record<ArenaMode, ArenaRules> = {
-    "1v1": { ...classicRules("1v1"), maps: ["arena", "patio_quadrado"] },
-    "2v2": { ...classicRules("2v2"), maps: ["arena", "patio_quadrado"] },
-    "3v3": classicRules("3v3"),
+    "1v1": { ...classicRules("1v1"), maps: ["arena", "patio_quadrado"], augmentModes: ROUNDS_AUGMENTS },
+    "2v2": { ...classicRules("2v2"), maps: ["arena", "patio_quadrado"], augmentModes: ROUNDS_AUGMENTS },
+    "3v3": { ...classicRules("3v3"), augmentModes: ROUNDS_AUGMENTS },
     // free for all, every player is its own team
-    "1v1v1": { ...classicRules("1v1v1"), maps: ["arena", "patio_quadrado"] },
+    "1v1v1": { ...classicRules("1v1v1"), maps: ["arena", "patio_quadrado"], augmentModes: ROUNDS_AUGMENTS },
     // free for all with respawn, every player is its own team
     "dm": { ...deathmatchRules("dm"), maps: ["arena", "rua_sem_saida", "patio_quadrado"] },
     // two teams with respawn, the kills of the team add up
     "tdm": deathmatchRules("tdm"),
     // free for all with respawn where every kill swaps the weapon, the knife kill wins
     "gungame": gungameRules(),
-    // the classic 1v1 and 2v2 with an augment to choose between the rounds
-    "aug1v1": augmentRules("aug1v1"),
-    "aug2v2": augmentRules("aug2v2"),
     // co-op mission against zombies
     "story": storyRules(),
     // development only
     "training": trainingRules(),
 };
 
-export function getArenaRules(mode: ArenaMode): ArenaRules {
-    return ArenaModeRules[mode];
+/** true when the mode accepts augments, the lobby only offers the option to these */
+export function modeHasAugments(mode: ArenaMode) {
+    return ArenaModeRules[mode].augmentModes !== undefined;
+}
+
+/** The rules of the room, with the augments of its option (what the lobby, the HUD and the session read) */
+export function lobbyRules(state: Pick<ArenaLobbyState, "mode" | "augments">): ArenaRules {
+    return getArenaRules(state.mode, state.augments);
+}
+
+const resolvedRules = new Map<string, ArenaRules>();
+
+/**
+ * The rules of the mode. With the room option of the augments on (`normal` or `chaos`) and a mode
+ * that accepts it, the rules come with `augments` and a loadout that gives the augments the player
+ * picked after the loadout of the mode, so it also works with the kit of any mode. Any other
+ * option, or a mode without augments, gives the rules of the mode as they are.
+ */
+export function getArenaRules(mode: ArenaMode, option: AugmentRoomOption = "off"): ArenaRules {
+    const base = ArenaModeRules[mode];
+    if (option === "off" || !base.augmentModes) return base;
+
+    const key = `${mode}:${option}`;
+    let rules = resolvedRules.get(key);
+    if (!rules) {
+        const augments = resolveAugmentRules(base.augmentModes, option);
+        rules = {
+            ...base,
+            augments,
+            loadout: (player, arenaPlayer, level) => {
+                base.loadout(player, arenaPlayer, level);
+                applyAugments(player, arenaPlayer.augments ?? []);
+            },
+            // the interval of the modes in rounds is the time to choose
+            intermission: augments.triggers.some((t) => t.on === "intermission")
+                ? augments.chooseSeconds
+                : base.intermission,
+        };
+        resolvedRules.set(key, rules);
+    }
+    return rules;
 }

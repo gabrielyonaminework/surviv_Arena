@@ -1,4 +1,4 @@
-# Modo Arena (1v1 · 2v2 · 3v3 · 1v1v1 · Deathmatch · Team Deathmatch · Gungame · Augments, peer to peer)
+# Modo Arena (1v1 · 2v2 · 3v3 · 1v1v1 · Deathmatch · Team Deathmatch · Gungame · História, peer to peer)
 
 Partidas curtas por rodadas em mapas pequenos. Quem cria a sala hospeda a partida no próprio
 navegador; os outros jogadores conectam direto nele via WebRTC. O servidor só é usado para os
@@ -21,8 +21,10 @@ Modos:
   "Deathmatch e Team Deathmatch" abaixo).
 - **Gungame**: free for all (2 a 4 jogadores) com renascimento; cada abate troca a sua arma pela
   próxima da lista de 12, e vence quem abater com a faca (veja a seção "Gungame" abaixo).
-- **Augments 1v1** e **Augments 2v2**: como o 1v1 e o 2v2, mas entre as rodadas cada jogador escolhe
-  1 de 3 melhorias que valem até o fim da partida (veja a seção "Augments" abaixo).
+- **Augments** não é um modo: é uma opção da sala, ao lado do modo (**Augments** desligado, ligado ou
+  **CAOS**), que o dono liga nos modos que a aceitam. Com ela, cada jogador escolhe 1 de 3 melhorias
+  que valem até o fim da partida (veja a seção "Augments" abaixo). Os antigos modos "Augments 1v1" e
+  "Augments 2v2" saíram: o equivalente é o 1v1 e o 2v2 com a opção ligada.
 - **Story (co-op)**: missão cooperativa contra zumbis, de 1 a 4 jogadores, sem bots (veja
   [STORY.md](STORY.md), que também diz o que ela cobre do M5, e `docs/decisions/0011-story-mode.md`).
 
@@ -35,8 +37,8 @@ Regras:
 - O gás fecha rápido (a rodada dura no máximo ~1:30).
 - A rodada termina quando só sobra um time vivo (nos modos em equipe, jogadores derrubados podem
   ser reanimados, como no modo normal). Se todos morrerem juntos, é empate.
-- Vence a partida quem ganhar 3 rodadas. Entre as rodadas há 6 segundos de intervalo (15 s nos modos
-  com augments, para escolher a melhoria).
+- Vence a partida quem ganhar 3 rodadas. Entre as rodadas há 6 segundos de intervalo (15 s com a
+  opção Augments ligada, para escolher a melhoria).
 
 Kits disponíveis: Assault (AK-47 + M870), Marksman (Mosin + MP5), CQB (SPAS-12 + Vector) e
 Rifleman (SCAR-H + MP220). Eles ficam em `client/src/arena/arenaTypes.ts` (`ArenaKits`).
@@ -105,7 +107,8 @@ interface ArenaRules {
     overtime?: { gasStages: StageData[] }; // o que acontece quando `victory` pede overtime (veja abaixo)
     levels?: ArenaLevels; // níveis por abate (Gungame, veja abaixo)
     noLoot?: boolean; // sem itens no chão: os mortos não largam nada e ninguém pega ou larga itens
-    augments?: boolean; // o jogador escolhe 1 de 3 augments entre as rodadas (veja "Augments")
+    augmentModes?: ArenaAugmentModeRules; // o que o modo aceita de augments (undefined: o lobby não oferece a opção)
+    augments?: ArenaAugmentRules; // como rodam na partida, só com a opção da sala ligada: `getArenaRules(modo, opção)`
     noBots?: boolean; // o lobby não oferece bots (história)
     intermission?: number; // segundos entre as rodadas (`ARENA_ROUND_INTERVAL`, 6, quando não existe)
     loadout(player, arenaPlayer, level): void; // o que o jogador recebe ao entrar na rodada; level é 0 sem `levels`
@@ -299,9 +302,21 @@ Ganchos genéricos que o modo adicionou (os outros modos não mudam):
 
 ## Augments
 
-Modos `aug1v1` e `aug2v2` (função `augmentRules` em `arenaRules.ts`): o 1v1 e o 2v2 clássicos mais
-**1 de 3 melhorias entre as rodadas**. Decisões em `docs/decisions/0008-augments.md`; o estudo dos
-efeitos que o motor já tem e das ideias que ficaram para depois, em `docs/design/augments-effects.md`.
+Os augments são uma **opção da sala** (`ArenaLobbyState.augments`: `off`, `normal` ou `chaos`), que só o
+anfitrião muda no lobby e todos veem. No lobby é uma caixa **Augments** ao lado do modo, de três
+estados: 1º clique liga (☑, Normal), 2º clique fica vermelha com a palavra **CAOS**, 3º clique
+desliga. É um botão com `role="checkbox"` (`aria-checked` `true`, `mixed`, `false`), então funciona
+com o teclado, e cada estado tem texto, não só cor. Convidados veem o estado e não mudam. Modo que não
+aceita augments não mostra a caixa (`modeHasAugments`). O que cada modo faz com a opção vem de
+`ArenaRules.augmentModes`; `getArenaRules(modo, opção)` devolve as regras resolvidas (`augments`, com o
+`loadout` do modo seguido de `applyAugments` e o intervalo de escolha). Sem a opção, ou num modo sem
+suporte, as regras são as do modo como sempre foram.
+
+Hoje aceitam a opção o 1v1, o 2v2, o 3v3 e o 1v1v1, com **1 escolha entre as rodadas**, 15 s para
+escolher (os demais modos e o perfil CAOS entram nos próximos PRs do M3b). Decisões em
+`docs/decisions/0008-augments.md` (o catálogo e as regras da v1) e `docs/decisions/0012-augments-option.md`
+(a opção da sala); o desenho completo em `docs/design/augments-modes.md`; o estudo dos efeitos que o
+motor já tem e das ideias que ficaram para depois, em `docs/design/augments-effects.md`.
 
 - **Escolha:** quando uma rodada termina e a partida continua, o anfitrião sorteia **3 augments
   diferentes para cada jogador** (sem os que já chegaram ao limite) e abre o intervalo de **15 s**
@@ -318,7 +333,7 @@ efeitos que o motor já tem e das ideias que ficaram para depois, em `docs/desig
   jogo base manda a quem vê o jogador. O adversário vê só o que o jogo já mostra (um jogador
   lento, a pressa, uma explosão).
 - **Aplicação:** `ArenaRoundPlayer.augments` leva as escolhas ao worker do anfitrião; o
-  `loadout` do modo (`giveAugmentKit`) dá o kit e chama `applyAugments`
+  `loadout` das regras resolvidas dá o kit do modo e chama `applyAugments`
   (`client/src/arena/augmentEffects.ts`), que também envolve `damage`, `recalculateSpeed` e
   `doAction` de cada `Player` da partida. `ArenaGame.update` chama `updateAugments` (regeneração e
   fogo). O servidor do jogo (`server/`) não mudou. O efeito vale na rodada que começa (roda de novo
@@ -453,7 +468,7 @@ layout: [
 
 O Pátio Quadrado tem simetria de um quarto de volta (a planta é um lado escrito uma vez e girado 4 vezes,
 mais uma caixa no centro), nada sorteado, 4 cantos de nascimento com 2 pontos cada (os times de 2 usam os
-2 pontos do seu canto). Team Deathmatch, 3v3 e os Augments seguem só com o `arena`.
+2 pontos do seu canto). Team Deathmatch e o 3v3 seguem só com o `arena`.
 
 Os mapas novos usam praia de 12 e borda de grama de 12 (a mesma área jogável do `arena`): com 18 e 6 o
 contorno da grama sai do contorno da praia em quase toda semente e o cliente desenha a ilha toda como areia

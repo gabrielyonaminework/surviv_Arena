@@ -15,6 +15,51 @@ export const AUGMENT_OFFER_SIZE = 3;
 /** Seconds between two rounds of a mode with augments, the time the players have to choose */
 export const AUGMENT_INTERMISSION = 15;
 
+/** Profile of the augments of a match: the usual ones, or the stranger and stronger ones (chaos) */
+export type AugmentProfile = "normal" | "chaos";
+
+/**
+ * What the host of the room picks in the lobby, in any mode that accepts augments: no augments,
+ * or one of the profiles. The room shows it to everybody, only what each player is offered and
+ * picks stays secret.
+ */
+export type AugmentRoomOption = "off" | AugmentProfile;
+
+export const AugmentRoomOptions: readonly AugmentRoomOption[] = ["off", "normal", "chaos"];
+
+export function isAugmentRoomOption(option: unknown): option is AugmentRoomOption {
+    return AugmentRoomOptions.includes(option as AugmentRoomOption);
+}
+
+/** The lobby selector goes off -> normal -> chaos -> off, one click at a time */
+export function nextAugmentOption(option: AugmentRoomOption): AugmentRoomOption {
+    return AugmentRoomOptions[(AugmentRoomOptions.indexOf(option) + 1) % AugmentRoomOptions.length];
+}
+
+/** When a player is offered a choice of augments */
+export type AugmentTrigger =
+    /** between the rounds (only on the modes with more than one round) */
+    { on: "intermission"; picks: number };
+
+/** How a mode runs the augments (`ArenaRules.augments`, already resolved for the profile of the room) */
+export interface ArenaAugmentRules {
+    profile: AugmentProfile;
+    triggers: AugmentTrigger[];
+    /** seconds to choose, whoever does not gets one of the options at random */
+    chooseSeconds: number;
+}
+
+/** What a mode declares: the rules of the normal profile and what the chaos profile changes */
+export interface ArenaAugmentModeRules {
+    normal: Omit<ArenaAugmentRules, "profile">;
+    chaos?: Partial<Omit<ArenaAugmentRules, "profile">>;
+}
+
+/** The rules a mode runs with in the profile of the room */
+export function resolveAugmentRules(mode: ArenaAugmentModeRules, profile: AugmentProfile): ArenaAugmentRules {
+    return { ...mode.normal, ...(profile === "chaos" ? mode.chaos : undefined), profile };
+}
+
 /** Ammo that each weapon family of the "damage" augments uses (see `ammo` of the gun defs) */
 export const AUGMENT_AMMO_GROUPS = {
     smg: ["9mm", "45acp", "50AE"],

@@ -5,7 +5,7 @@ import { ARENA_DEFAULT_BOT_LEVEL, ARENA_MAX_BOTS, type ArenaBotLevel, isArenaBot
 import { LocalConnection, RtcConnection } from "./arenaConnections.ts";
 import { ArenaCtlQueue } from "./arenaCtlQueue.ts";
 import { NET_SAMPLE_MS, NetSampler, registerNetStats, unregisterNetStats } from "./arenaNetStats.ts";
-import { getArenaRules } from "./arenaRules.ts";
+import { getArenaRules, lobbyRules, modeHasAugments } from "./arenaRules.ts";
 import {
     ARENA_MAX_SPECTATORS,
     ARENA_ROUND_INTERVAL,
@@ -27,7 +27,7 @@ import {
     isStoryMode,
     type ToWorkerMsg,
 } from "./arenaTypes.ts";
-import { type ArenaAugmentView, AugmentDraft } from "./augments.ts";
+import { type ArenaAugmentView, AugmentDraft, type AugmentRoomOption } from "./augments.ts";
 
 /**
  * Peer to peer arena session.
@@ -253,10 +253,17 @@ export class ArenaHostSession extends ArenaSession {
     private perfTickSum = 0;
     private perfMaxTick = 0;
 
-    constructor(events: ArenaSessionEvents, name: string, kit: string, mode: ArenaMode) {
+    constructor(
+        events: ArenaSessionEvents,
+        name: string,
+        kit: string,
+        mode: ArenaMode,
+        augments: AugmentRoomOption = "off",
+    ) {
         super(events);
         this.youId = "host";
         this.state.mode = mode;
+        this.state.augments = modeHasAugments(mode) ? augments : "off";
         this.state.map = getArenaRules(mode).maps[0];
         this.state.score = emptyScore(mode);
         this.state.players.push({ id: "host", name, team: 0, kit, ready: true });
@@ -637,6 +644,13 @@ export class ArenaHostSession extends ArenaSession {
         this.broadcastLobby();
     }
 
+    /** Turns the augments of the room off, normal or chaos (lobby only, only on the modes that accept them) */
+    setAugmentOption(option: AugmentRoomOption) {
+        if (this.state.phase !== "lobby" || !modeHasAugments(this.state.mode)) return;
+        this.state.augments = option;
+        this.broadcastLobby();
+    }
+
     /** Picks the map of the match, one the mode accepts (lobby only) */
     setMap(map: MapDefKey) {
         if (this.state.phase !== "lobby" || !getArenaRules(this.state.mode).maps.includes(map)) return;
@@ -758,6 +772,7 @@ export class ArenaHostSession extends ArenaSession {
         this.postWorker({
             t: "startRound",
             mode: this.state.mode,
+            augments: this.state.augments,
             map: this.state.map,
             round,
             players: roundPlayers,
@@ -823,14 +838,19 @@ export class ArenaHostSession extends ArenaSession {
         if (this.hasAugments) this.draft.offer(this.state.players.map((p) => p.id));
         this.syncAugments();
         this.broadcastLobby();
-        const seconds = getArenaRules(this.state.mode).intermission ?? ARENA_ROUND_INTERVAL;
+        const seconds = this.rules.intermission ?? ARENA_ROUND_INTERVAL;
         this.roundTimeout = window.setTimeout(() => {
             if (this.state.phase === "intermission") this.startRound();
         }, seconds * 1000);
     }
 
+    /** the rules of the room, with its augments */
+    private get rules() {
+        return lobbyRules(this.state);
+    }
+
     private get hasAugments() {
-        return getArenaRules(this.state.mode).augments === true;
+        return this.rules.augments !== undefined;
     }
 
     /**

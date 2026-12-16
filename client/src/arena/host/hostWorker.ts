@@ -93,7 +93,14 @@ self.onmessage = (e: MessageEvent<ToWorkerMsg>) => {
                     story.onStoryStatus = (status) => post({ t: "story", round, status });
                     game = story;
                 } else {
-                    game = new ArenaGame(id, getArenaRules(msg.mode), round, msg.players, onRoundOver, msg.map);
+                    game = new ArenaGame(
+                        id,
+                        getArenaRules(msg.mode, msg.augments),
+                        round,
+                        msg.players,
+                        onRoundOver,
+                        msg.map,
+                    );
                 }
                 game.onSpectatorReady = (token) => {
                     post({ t: "spectatorReady", round, token });

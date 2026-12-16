@@ -179,7 +179,16 @@ Entre as rodadas, cada jogador escolhe 1 de 3 melhorias que se acumulam durante 
 
 ### M3b. Augments em qualquer modo (#23)
 
-Hoje os augments só existem nos modos `aug1v1` e `aug2v2`.
+Antes os augments só existiam nos modos `aug1v1` e `aug2v2`, hoje removidos (o equivalente é o 1v1 e o 2v2
+com a opção ligada).
+
+- **Aprovado pelo usuário** (nota `docs/decisions/0012-augments-option.md`): o modelo, os gatilhos e a tabela
+  por modo do desenho, com os valores iniciais (a afinar no playtest), D3 a D11 e D13. Mudanças: `aug1v1` e
+  `aug2v2` somem de vez, o seletor é uma caixa de 3 estados no lobby (ligado, **CAOS** em vermelho, desligado)
+  e o Caos entra já com os 7 augments baratos (C1 a C7); Wildfire, Phoenix e Dash ficam para depois.
+- Entrega em 4 PRs: 1) opção da sala, seletor e remoção de `aug1v1`/`aug2v2` (feito, aguardando o merge);
+  2) gatilhos de começo, abates e mortes no Deathmatch, Team Deathmatch e Gungame; 3) história, checkpoints e
+  efeitos contra zumbis; 4) Caos com C1 a C7. O `[x]` só vale no fim dos 4.
 
 - Direção do usuário: os augments viram uma **opção que o dono da sala liga ou desliga em qualquer modo**.
   **Cada modo tem as próprias regras de quando e quantos augments** o jogador recebe, adequadas ao formato:

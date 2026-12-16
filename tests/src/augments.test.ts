@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { getArenaRules } from "../../client/src/arena/arenaRules.ts";
+import { ArenaModeRules, getArenaRules, lobbyRules, modeHasAugments } from "../../client/src/arena/arenaRules.ts";
 import {
     type ArenaCtlMsg,
     type ArenaMode,
@@ -13,11 +13,13 @@ import {
     AUGMENT_OFFER_SIZE,
     AugmentCatalog,
     AugmentDraft,
+    type AugmentRoomOption,
     augmentStacks,
     AugmentValues,
     canPickAugment,
     drawAugmentOffer,
     getAugment,
+    nextAugmentOption,
 } from "../../client/src/arena/augments.ts";
 import { ArenaGame } from "../../client/src/arena/host/arenaGame.ts";
 import { Config } from "../../server/src/config.ts";
@@ -237,27 +239,68 @@ describe("Augment draft of a match", () => {
     });
 });
 
-describe("Modes with augments", () => {
-    test("Augments 1v1 and 2v2 are declared on top of the classic rules", () => {
-        for (const [mode, classic] of [["aug1v1", "1v1"], ["aug2v2", "2v2"]] as const) {
-            const rules = getArenaRules(mode);
-            const base = getArenaRules(classic);
-            expect(ArenaModes).toContain(mode);
-            expect(rules.augments).toBe(true);
-            expect(rules.intermission).toBe(AUGMENT_INTERMISSION);
-            expect(rules.teamSize).toBe(base.teamSize);
-            expect(rules.teamCount).toBe(base.teamCount);
-            expect(rules.roundsToWin).toBe(base.roundsToWin);
-            expect(rules.victory).toBe(base.victory);
+describe("Augments as an option of the room", () => {
+    const roundModes: ArenaMode[] = ["1v1", "2v2", "3v3", "1v1v1"];
+
+    test("The old augment modes are gone, the option on 1v1 and 2v2 takes their place", () => {
+        for (const old of ["aug1v1", "aug2v2"]) {
+            expect(ArenaModes as string[]).not.toContain(old);
+            expect(Object.keys(ArenaModeRules)).not.toContain(old);
         }
     });
 
-    test("The other modes have no augments and keep their interval", () => {
-        for (const mode of ArenaModes.filter((m) => !m.startsWith("aug"))) {
-            const rules = getArenaRules(mode);
-            expect(rules.augments).toBeUndefined();
-            expect(rules.intermission).toBeUndefined();
+    test("The modes in rounds accept the option and run it with an interval to choose", () => {
+        for (const mode of roundModes) {
+            expect(modeHasAugments(mode)).toBe(true);
+            for (const option of ["normal", "chaos"] as const) {
+                const rules = getArenaRules(mode, option);
+                const base = getArenaRules(mode);
+                expect(rules.augments?.profile).toBe(option);
+                expect(rules.augments?.triggers).toEqual([{ on: "intermission", picks: 1 }]);
+                expect(rules.intermission).toBe(AUGMENT_INTERMISSION);
+                expect(rules.teamSize).toBe(base.teamSize);
+                expect(rules.teamCount).toBe(base.teamCount);
+                expect(rules.roundsToWin).toBe(base.roundsToWin);
+                expect(rules.victory).toBe(base.victory);
+                expect(rules.maps).toEqual(base.maps);
+            }
         }
+    });
+
+    test("Off gives the rules of the mode as they were, with no augments and the old interval", () => {
+        for (const mode of ArenaModes) {
+            for (const rules of [getArenaRules(mode), getArenaRules(mode, "off"), lobbyRules({ mode })]) {
+                expect(rules).toBe(ArenaModeRules[mode]);
+                expect(rules.augments).toBeUndefined();
+                expect(rules.intermission).toBeUndefined();
+            }
+        }
+    });
+
+    test("A mode without augments ignores the option", () => {
+        for (const mode of ArenaModes.filter((m) => !modeHasAugments(m))) {
+            expect(getArenaRules(mode, "normal")).toBe(ArenaModeRules[mode]);
+            expect(getArenaRules(mode, "chaos").augments).toBeUndefined();
+        }
+    });
+
+    test("The rules of an option are the same object every time", () => {
+        expect(getArenaRules("1v1", "normal")).toBe(getArenaRules("1v1", "normal"));
+        expect(lobbyRules({ mode: "1v1", augments: "chaos" })).toBe(getArenaRules("1v1", "chaos"));
+        expect(lobbyRules({ mode: "1v1", augments: "chaos" })).not.toBe(getArenaRules("1v1", "normal"));
+    });
+
+    test("The selector goes off, normal, chaos and back to off", () => {
+        expect(nextAugmentOption("off")).toBe("normal");
+        expect(nextAugmentOption("normal")).toBe("chaos");
+        expect(nextAugmentOption("chaos")).toBe("off");
+    });
+
+    test("The loadout of the room gives the kit and then the augments of the player", () => {
+        const { game, players } = createAugArena("2v2", [["fleet"], [], [], []]);
+        const [a] = players.map((p) => join(game, p.joinToken, p.id));
+        expect(augmentsOf(a)).toEqual(["fleet"]);
+        expect(a.weapons[0].type).toBe("ak47");
     });
 });
 
@@ -265,8 +308,8 @@ describe("Modes with augments", () => {
 // The effects in a game
 //
 
-function createAugArena(mode: ArenaMode, augments: string[][] = []) {
-    const rules = getArenaRules(mode);
+function createAugArena(mode: ArenaMode, augments: string[][] = [], option: AugmentRoomOption = "normal") {
+    const rules = getArenaRules(mode, option);
     const players: ArenaRoundPlayer[] = [];
     for (let i = 0; i < rules.teamSize * rules.teamCount; i++) {
         players.push({
@@ -300,7 +343,7 @@ function join(game: ArenaGame, token: string, name: string): Player {
 
 /** A 1v1 with the augments of each player, the round already started: [a, b] */
 function startedDuel(a: string[], b: string[] = []) {
-    const { game, players, results } = createAugArena("aug1v1", [a, b]);
+    const { game, players, results } = createAugArena("1v1", [a, b]);
     const [pa, pb] = players.map((p) => join(game, p.joinToken, p.id));
     game.step(3.5);
     expect(game.started).toBe(true);
@@ -326,7 +369,7 @@ afterEach(() => {
 
 describe("Augment effects", () => {
     test("Gives nothing to the others and shows nothing to the opponent", () => {
-        const { game, players } = createAugArena("aug1v1", [["tough", "regen", "death_blast", "vampirism"], []]);
+        const { game, players } = createAugArena("1v1", [["tough", "regen", "death_blast", "vampirism"], []]);
         const [a, b] = players.map((p) => join(game, p.joinToken, p.id));
 
         expect(augmentsOf(a)).toEqual(["tough", "regen", "death_blast", "vampirism"]);
@@ -369,7 +412,7 @@ describe("Augment effects", () => {
     });
 
     test("Adrenaline Rush starts the round with adrenaline", () => {
-        const { game, players } = createAugArena("aug1v1", [["adrenaline", "adrenaline"], []]);
+        const { game, players } = createAugArena("1v1", [["adrenaline", "adrenaline"], []]);
         const [a, b] = players.map((p) => join(game, p.joinToken, p.id));
         expect(a.boost).toBe(2 * AugmentValues.adrenaline.boost);
         expect(b.boost).toBe(0);
@@ -419,10 +462,10 @@ describe("Augment effects", () => {
     });
 
     test("Supply Cache and Grenadier add items to the kit, up to the backpack", () => {
-        const none = createAugArena("aug1v1", [[], []]);
+        const none = createAugArena("1v1", [[], []]);
         const [base] = none.players.map((p) => join(none.game, p.joinToken, p.id));
 
-        const { game, players } = createAugArena("aug1v1", [["supplies", "grenadier", "grenadier"], []]);
+        const { game, players } = createAugArena("1v1", [["supplies", "grenadier", "grenadier"], []]);
         const [a] = players.map((p) => join(game, p.joinToken, p.id));
 
         const cap = (p: Player, item: "bandage" | "healthkit" | "frag") => p.invManager.getMaxCapacity(item);
@@ -536,7 +579,7 @@ describe("Augment effects", () => {
     });
 
     test("A new loadout replaces the augments, the stacks add up from the picks", () => {
-        const { game, players } = createAugArena("aug1v1", [["fleet"], []]);
+        const { game, players } = createAugArena("1v1", [["fleet"], []]);
         const [a] = players.map((p) => join(game, p.joinToken, p.id));
         const rules = game.rules;
 
@@ -560,6 +603,6 @@ describe("Augment effects", () => {
         const base = { ...rules };
         expect(rules.augments).toBeUndefined();
         expect(base.loadout).toBe(getArenaRules("2v2").loadout);
-        expect(getArenaRules("aug1v1").loadout).not.toBe(rules.loadout);
+        expect(getArenaRules("1v1", "normal").loadout).not.toBe(rules.loadout);
     });
 });

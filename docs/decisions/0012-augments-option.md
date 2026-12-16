@@ -1,0 +1,41 @@
+# 0012. Augments como opção da sala, em qualquer modo
+
+- Data: 2026-12-15 (decidida pelo usuário, item M3b do `ROADMAP.md`)
+- Situação: aceita. Substitui em parte a `0008-augments.md` (os modos `aug1v1` e `aug2v2`; o catálogo, os
+  efeitos e o segredo da 0008 continuam valendo)
+
+## Contexto
+
+Os augments só existiam em dois modos próprios, `aug1v1` e `aug2v2`, e só no intervalo entre as rodadas.
+O usuário quis que sejam uma opção da sala em qualquer modo, com regras de quando e quantos por modo, um
+catálogo que se adapta ao modo e um perfil de caos. O desenho está em `docs/design/augments-modes.md`.
+
+## Decisão
+
+- **Opção da sala:** `ArenaLobbyState.augments` é `off` (padrão), `normal` ou `chaos`. Só o anfitrião
+  muda, no lobby; todos veem. O conteúdo das escolhas continua secreto (0008). Modo que não aceita
+  augments (`ArenaRules.augmentModes` ausente) não mostra a opção e ignora o valor.
+- **Seletor:** uma caixa "Augments" junto da seleção de modo, de três estados. 1º clique: ligado
+  (Normal). 2º clique: vermelho, com a palavra **CAOS**. 3º clique: desligado. É um botão com
+  `role="checkbox"` e `aria-checked` `true`/`mixed`/`false`, usável com o teclado; o estado tem texto,
+  não só cor. Convidados veem o estado e não o mudam.
+- **Sem modos próprios:** `aug1v1` e `aug2v2` foram removidos de vez (tipos, lobby, rótulos e testes), sem
+  apelidos escondidos. O equivalente é o 1v1 e o 2v2 com a opção ligada (que agora também aceitam o
+  Pátio Quadrado, e o 3v3 e o 1v1v1 ganham a opção).
+- **Regras por modo:** `getArenaRules(modo, opção)` devolve as regras do modo e, com a opção ligada,
+  `augments` (gatilhos, tempo para escolher, perfil) e um `loadout` que dá o kit do modo e depois os
+  augments. Sem a opção, as regras são as de sempre.
+- **Aprovados do desenho:** o modelo, os gatilhos, a tabela por modo com os valores iniciais (a afinar no
+  playtest) e as recomendações D3 a D11 e D13. D12: no Caos entram já os 7 augments baratos (C1 a C7);
+  Wildfire, Phoenix e Dash ficam para depois. Entrega em 4 PRs: a opção e o seletor (este), os gatilhos
+  de começo, abates e mortes no Deathmatch, Team Deathmatch e Gungame, a história com checkpoints e os
+  efeitos contra zumbis, e o Caos.
+- **Não decidido:** D14 (Quick Respawn e Helping Hand). O Gun Training, que o D5 pede no Gungame, entra.
+
+## Consequências
+
+- Um modo novo aceita augments declarando `augmentModes`; nada mais muda no lobby.
+- Quem tinha uma aba antiga com `aug1v1` aberta precisa recarregar (o id do modo não é salvo em lugar
+  nenhum; só o kit vai para o `localStorage`).
+- Nesta fatia o perfil Caos ainda roda as regras do Normal; o que o diferencia chega com os augments
+  de caos (PR 4 do M3b).
