@@ -11,6 +11,8 @@ import { util } from "../../../../shared/utils/util.ts";
 import { v2, type Vec2 } from "../../../../shared/utils/v2.ts";
 import { getArenaRules } from "../arenaRules.ts";
 import type { ArenaRoundPlayer, ArenaRoundResult, ArenaTeam, StoryStatus } from "../arenaTypes.ts";
+import { hookAugmentTarget } from "../augmentEffects.ts";
+import type { AugmentRoomOption } from "../augments.ts";
 import { ArenaGame } from "./arenaGame.ts";
 
 type InventoryItem = Parameters<Player["invManager"]["set"]>[0];
@@ -189,8 +191,10 @@ export class StoryGame extends ArenaGame {
         round: number,
         players: ArenaRoundPlayer[],
         onRoundOver: (winner: ArenaRoundResult) => void,
+        /** the augments of the room, off when missing */
+        augments?: AugmentRoomOption,
     ) {
-        super(id, getArenaRules("story"), round, players, onRoundOver);
+        super(id, getArenaRules("story", augments), round, players, onRoundOver);
 
         const center = this.map.center;
         this.startPos = v2.add(center, START_POS);
@@ -312,6 +316,9 @@ export class StoryGame extends ArenaGame {
         // squad mode needs a group for everyone, a group of one also means
         // zombies die right away instead of getting knocked down
         this.playerBarn.activatePlayer(zombie, this.playerBarn.addGroup(false));
+
+        // the augments of the survivors (bonus damage, lifesteal, slow, fire, Death Blast) work on what they hit
+        if (this.rules.augments) hookAugmentTarget(zombie);
 
         zombie.outfit = "outfitZombie";
         zombie.backpack = "backpack00";
@@ -471,6 +478,14 @@ export class StoryGame extends ArenaGame {
         this.onStoryStatus({ ...this.status });
     }
 
+    /**
+     * The squad cleared a step of the mission (the market, then the crates): the choice of the augments.
+     * Until the M5 has real checkpoints (safe rooms) these steps are the checkpoints.
+     */
+    private _checkpoint() {
+        if (this.rules.augments) this.onAugmentEvent({ on: "checkpoint" });
+    }
+
     private _updateObjectives(dt: number) {
         const survivors = this.survivors();
         const status = this.status;
@@ -486,6 +501,7 @@ export class StoryGame extends ArenaGame {
                 });
                 // the noise draws a few zombies in
                 this.spawnHorde(6);
+                this._checkpoint();
             }
         } else if (status.step === "collect") {
             const taken = this.supplyCrates.filter((c) => c.dead).length;
@@ -502,6 +518,7 @@ export class StoryGame extends ArenaGame {
                 });
                 this._indicator?.updatePosition(this.extractionPos);
                 this.spawnHorde(18);
+                this._checkpoint();
             }
         } else if (status.step === "extract") {
             this._trickleTicker -= dt;

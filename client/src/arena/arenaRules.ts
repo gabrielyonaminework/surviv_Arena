@@ -13,8 +13,10 @@ import { GameObjectDefs } from "../../../shared/defs/register.ts";
 import { GameConfig, GasMode } from "../../../shared/gameConfig.ts";
 import { ArenaMaps } from "./arenaMaps.ts";
 import {
+    ARENA_ROUND_INTERVAL,
     ARENA_ROUNDS_TO_WIN,
     type ArenaKit,
+    type ArenaLobbyState,
     type ArenaMode,
     ArenaModeTeamCount,
     ArenaModeTeamSize,
@@ -22,9 +24,17 @@ import {
     type ArenaRoundResult,
     type ArenaTeam,
     getArenaKit,
+    isStoryMode,
 } from "./arenaTypes.ts";
 import { applyAugments } from "./augmentEffects.ts";
-import { AUGMENT_INTERMISSION } from "./augments.ts";
+import {
+    type ArenaAugmentModeRules,
+    type ArenaAugmentRules,
+    AUGMENT_INTERMISSION,
+    type AugmentRoomOption,
+    type ModeCapability,
+    resolveAugmentRules,
+} from "./augments.ts";
 
 type InventoryItem = Parameters<Player["invManager"]["set"]>[0];
 
@@ -126,8 +136,14 @@ export interface ArenaRules {
     levels?: ArenaLevels;
     /** true: nothing is dropped by the dead and nothing is picked up or dropped (see `Game.allowsLoot`) */
     noLoot?: boolean;
-    /** the players choose an augment between rounds (see `augments.ts`) */
-    augments?: boolean;
+    /**
+     * What the mode accepts of the augments (see `augments.ts`), undefined: the mode has none and the
+     * lobby does not offer the option. This is what the mode declares, the rules the game follows are
+     * in `augments`, which `getArenaRules` fills in when the room turns the option on.
+     */
+    augmentModes?: ArenaAugmentModeRules;
+    /** how the augments run in this match, only with the room option on (see `getArenaRules`) */
+    augments?: ArenaAugmentRules;
     /** the lobby offers no bots */
     noBots?: boolean;
     /** seconds between a round and the next one, `ARENA_ROUND_INTERVAL` when undefined */
@@ -286,12 +302,6 @@ export function giveArenaKit(player: Player, arenaPlayer: ArenaRoundPlayer) {
     player.setDirty();
 }
 
-/** The kit plus the augments the player picked so far, for the modes with augments */
-export function giveAugmentKit(player: Player, arenaPlayer: ArenaRoundPlayer) {
-    giveArenaKit(player, arenaPlayer);
-    applyAugments(player, arenaPlayer.augments ?? []);
-}
-
 /** The round ends when one team (or nobody, a draw) is left alive */
 export function eliminationVictory(round: ArenaRoundView): ArenaRoundResult | undefined {
     if (round.aliveTeams.length > 1) return undefined;
@@ -352,9 +362,157 @@ function classicRules(mode: ArenaMode): ArenaRules {
     };
 }
 
-/** Same as the classic mode, plus 1 of 3 augments between the rounds (and a longer interval for it) */
-function augmentRules(mode: ArenaMode): ArenaRules {
-    return { ...classicRules(mode), loadout: giveAugmentKit, augments: true, intermission: AUGMENT_INTERMISSION };
+/**
+ * Augments of the modes played in rounds: 1 of 3 between the rounds, `AUGMENT_INTERMISSION` seconds to
+ * choose. The first round has no choice.
+ */
+const ROUNDS_AUGMENTS: ArenaAugmentModeRules = {
+    normal: {
+        triggers: [{ on: "intermission", picks: 1 }],
+        chooseSeconds: AUGMENT_INTERMISSION,
+        // one choice for each interval of a match of 5 rounds
+        maxPicks: 4,
+        limits: {},
+    },
+    // chaos: 1 choice before the match and 2 in each interval, up to 9
+    chaos: {
+        triggers: [{ on: "start", picks: 1 }, { on: "intermission", picks: 2 }],
+        maxPicks: 9,
+    },
+};
+
+/** Seconds to choose in the middle of a match (`kills` and `deaths` triggers) */
+const AUGMENT_PICK_SECONDS = 20;
+
+/**
+ * The augments that come back with every life are capped at 2 stacks on the modes with respawn, where
+ * the loadout runs again at each respawn and they would pile up much more than in rounds.
+ */
+const RESPAWN_LIMITS = { grenadier: 2, supplies: 2, adrenaline: 2 } as const;
+
+/**
+ * Augments of the Deathmatch: one choice before the match and one for every 5 kills of the player (the
+ * 5th and the 10th, the match ends at 15), at most 3 in the match.
+ */
+const DEATHMATCH_AUGMENTS: ArenaAugmentModeRules = {
+    normal: {
+        triggers: [{ on: "start", picks: 1 }, { on: "kills", every: 5, picks: 1, scope: "player", max: 2 }],
+        chooseSeconds: AUGMENT_INTERMISSION,
+        pickSeconds: AUGMENT_PICK_SECONDS,
+        maxPicks: 3,
+        limits: RESPAWN_LIMITS,
+    },
+    // chaos: 2 before the match, a choice every 3 kills (3rd, 6th, 9th, 12th) and, to help who is losing,
+    // one every 4 deaths (up to 2), up to 8; the limits of the respawn go away
+    chaos: {
+        triggers: [
+            { on: "start", picks: 2 },
+            { on: "kills", every: 3, picks: 1, scope: "player", max: 4 },
+            { on: "deaths", every: 4, picks: 1, max: 2 },
+        ],
+        maxPicks: 8,
+        limits: {},
+    },
+};
+
+/**
+ * Augments of the Team Deathmatch: one choice before the match and, for every 4 kills of the team (the
+ * 4th, 8th and 12th), one for each player of the team. The team counts because 15 kills split between
+ * 2 or 3 players seldom give 5 to each one.
+ */
+const TEAM_DEATHMATCH_AUGMENTS: ArenaAugmentModeRules = {
+    normal: {
+        triggers: [{ on: "start", picks: 1 }, { on: "kills", every: 4, picks: 1, scope: "team", max: 3 }],
+        chooseSeconds: AUGMENT_INTERMISSION,
+        pickSeconds: AUGMENT_PICK_SECONDS,
+        maxPicks: 4,
+        limits: RESPAWN_LIMITS,
+    },
+    // chaos: 2 before the match, every 3 kills of the team (3rd to 12th) for each player of the team and one
+    // every 4 deaths of the player (up to 2), up to 8
+    chaos: {
+        triggers: [
+            { on: "start", picks: 2 },
+            { on: "kills", every: 3, picks: 1, scope: "team", max: 4 },
+            { on: "deaths", every: 4, picks: 1, max: 2 },
+        ],
+        maxPicks: 8,
+        limits: {},
+    },
+};
+
+/**
+ * Augments of the Gungame: one choice before the match and one for every 4 kills of the player (the 4th
+ * and the 8th, the 12th wins). The weapon changes at every kill, so the damage of one weapon family is
+ * noise (Gun Training takes its place) and a kill that also kills a neighbour would skip a level
+ * (Death Blast): those are left out of the normal profile.
+ */
+const GUNGAME_AUGMENTS: ArenaAugmentModeRules = {
+    normal: {
+        triggers: [{ on: "start", picks: 1 }, { on: "kills", every: 4, picks: 1, scope: "player", max: 2 }],
+        chooseSeconds: AUGMENT_INTERMISSION,
+        pickSeconds: AUGMENT_PICK_SECONDS,
+        maxPicks: 3,
+        limits: RESPAWN_LIMITS,
+    },
+    // chaos: 2 before the match and every 3 kills (3rd, 6th, 9th), up to 5; the weapon families and Death Blast return
+    chaos: {
+        triggers: [{ on: "start", picks: 2 }, { on: "kills", every: 3, picks: 1, scope: "player", max: 3 }],
+        maxPicks: 5,
+        limits: {},
+    },
+    exclude: ["smg_damage", "rifle_damage", "shotgun_damage", "death_blast"],
+};
+
+/**
+ * Augments of the story: one choice at the start of the mission and one for each checkpoint (today the
+ * steps of the mission: the market and the supply crates), at most 3. There is no clock: the choice stays on
+ * the screen until the player makes it, the game does not stop and there are zombies. The squad sees what
+ * each one picked, there is no human opponent to hide it from. Left out: Bloodlust (every zombie would heal
+ * 25: it farms them), Blast Ward (no zombie explodes yet) and Adrenaline Rush (the adrenaline fades in
+ * seconds if given in the middle of a mission); Fleet Foot and Regeneration are capped at 2 (the runner
+ * zombie moves at 95% of the speed of a player and the stretch between hordes loses its tension).
+ */
+const STORY_AUGMENTS: ArenaAugmentModeRules = {
+    normal: {
+        triggers: [{ on: "start", picks: 1 }, { on: "checkpoint", picks: 1 }],
+        maxPicks: 3,
+        limits: { fleet: 2, regen: 2 },
+        teamSees: true,
+    },
+    // chaos: 2 at the start and 2 at each checkpoint, up to 6; Bloodlust returns, the other two have nothing to do here
+    chaos: {
+        triggers: [{ on: "start", picks: 2 }, { on: "checkpoint", picks: 2 }],
+        maxPicks: 6,
+        limits: {},
+    },
+    exclude: ["bloodlust", "blast_ward", "adrenaline"],
+    chaosExclude: ["blast_ward", "adrenaline"],
+};
+
+/** What the augments check of a mode to leave out what would break it (`AugmentDef.needs` and `forbids`) */
+export function modeCapabilities(rules: ArenaRules): ModeCapability[] {
+    const capabilities: ModeCapability[] = [rules.respawn.type === "none" ? "noRespawn" : "respawn"];
+    if (rules.levels) capabilities.push("levels");
+    if (rules.noLoot) capabilities.push("noLoot");
+    if (isStoryMode(rules.id as ArenaMode)) capabilities.push("pve");
+    if (rules.teamSize > 1) capabilities.push("team");
+    return capabilities;
+}
+
+/**
+ * Seconds of the pause between two rounds, or before the first one (round 0) when the augments open a
+ * window to choose. The 6 s of `ARENA_ROUND_INTERVAL` when nothing is chosen.
+ */
+export function intermissionSeconds(rules: ArenaRules, round: number) {
+    if (round === 0) return rules.augments?.chooseSeconds ?? ARENA_ROUND_INTERVAL;
+    return rules.intermission ?? ARENA_ROUND_INTERVAL;
+}
+
+/** true when the mode opens a window to choose before the first round */
+export function hasStartWindow(rules: ArenaRules) {
+    const augments = rules.augments;
+    return augments?.chooseSeconds !== undefined && augments.triggers.some((t) => t.on === "start");
 }
 
 /** Deathmatch and Team Deathmatch: a single round, respawn, no gas, the kills decide, a tie goes to overtime */
@@ -408,6 +566,7 @@ function storyRules(): ArenaRules {
         gas: false,
         roundsToWin: 1,
         noBots: true,
+        augmentModes: STORY_AUGMENTS,
         victory: () => undefined,
     };
 }
@@ -430,26 +589,66 @@ function trainingRules(): ArenaRules {
 
 /** The modes the lobby offers (and `training`, not offered). A new mode adds its entry here and its id to `ArenaMode` */
 export const ArenaModeRules: Record<ArenaMode, ArenaRules> = {
-    "1v1": { ...classicRules("1v1"), maps: ["arena", "patio_quadrado"] },
-    "2v2": { ...classicRules("2v2"), maps: ["arena", "patio_quadrado"] },
-    "3v3": classicRules("3v3"),
+    "1v1": { ...classicRules("1v1"), maps: ["arena", "patio_quadrado"], augmentModes: ROUNDS_AUGMENTS },
+    "2v2": { ...classicRules("2v2"), maps: ["arena", "patio_quadrado"], augmentModes: ROUNDS_AUGMENTS },
+    "3v3": { ...classicRules("3v3"), augmentModes: ROUNDS_AUGMENTS },
     // free for all, every player is its own team
-    "1v1v1": { ...classicRules("1v1v1"), maps: ["arena", "patio_quadrado"] },
+    "1v1v1": { ...classicRules("1v1v1"), maps: ["arena", "patio_quadrado"], augmentModes: ROUNDS_AUGMENTS },
     // free for all with respawn, every player is its own team
-    "dm": { ...deathmatchRules("dm"), maps: ["arena", "rua_sem_saida", "patio_quadrado"] },
+    "dm": {
+        ...deathmatchRules("dm"),
+        maps: ["arena", "rua_sem_saida", "patio_quadrado"],
+        augmentModes: DEATHMATCH_AUGMENTS,
+    },
     // two teams with respawn, the kills of the team add up
-    "tdm": deathmatchRules("tdm"),
+    "tdm": { ...deathmatchRules("tdm"), augmentModes: TEAM_DEATHMATCH_AUGMENTS },
     // free for all with respawn where every kill swaps the weapon, the knife kill wins
-    "gungame": gungameRules(),
-    // the classic 1v1 and 2v2 with an augment to choose between the rounds
-    "aug1v1": augmentRules("aug1v1"),
-    "aug2v2": augmentRules("aug2v2"),
+    "gungame": { ...gungameRules(), augmentModes: GUNGAME_AUGMENTS },
     // co-op mission against zombies
     "story": storyRules(),
     // development only
     "training": trainingRules(),
 };
 
-export function getArenaRules(mode: ArenaMode): ArenaRules {
-    return ArenaModeRules[mode];
+/** true when the mode accepts augments, the lobby only offers the option to these */
+export function modeHasAugments(mode: ArenaMode) {
+    return ArenaModeRules[mode].augmentModes !== undefined;
+}
+
+/** The rules of the room, with the augments of its option (what the lobby, the HUD and the session read) */
+export function lobbyRules(state: Pick<ArenaLobbyState, "mode" | "augments">): ArenaRules {
+    return getArenaRules(state.mode, state.augments);
+}
+
+const resolvedRules = new Map<string, ArenaRules>();
+
+/**
+ * The rules of the mode. With the room option of the augments on (`normal` or `chaos`) and a mode
+ * that accepts it, the rules come with `augments` and a loadout that gives the augments the player
+ * picked after the loadout of the mode, so it also works with the kit of any mode. Any other
+ * option, or a mode without augments, gives the rules of the mode as they are.
+ */
+export function getArenaRules(mode: ArenaMode, option: AugmentRoomOption = "off"): ArenaRules {
+    const base = ArenaModeRules[mode];
+    if (option === "off" || !base.augmentModes) return base;
+
+    const key = `${mode}:${option}`;
+    let rules = resolvedRules.get(key);
+    if (!rules) {
+        const augments = resolveAugmentRules(base.augmentModes, option, modeCapabilities(base));
+        rules = {
+            ...base,
+            augments,
+            loadout: (player, arenaPlayer, level) => {
+                base.loadout(player, arenaPlayer, level);
+                applyAugments(player, arenaPlayer.augments ?? []);
+            },
+            // the interval of the modes in rounds is the time to choose
+            intermission: augments.triggers.some((t) => t.on === "intermission")
+                ? augments.chooseSeconds
+                : base.intermission,
+        };
+        resolvedRules.set(key, rules);
+    }
+    return rules;
 }
