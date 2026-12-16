@@ -379,6 +379,33 @@ no account id and no secret on purpose.
    `VITE_ARENA_SIGNAL_URL=wss://surviv-arena-signal.<account>.workers.dev/signal pnpm -C client build`.
    Anyone can still add `?signal=http` to use the local server.
 
+**Where it runs today** (Cloudflare account "YonaLente", free plan, no custom domain, no TURN):
+
+| Part | Address |
+|---|---|
+| Game (Cloudflare Pages project `surviv-arena`) | https://surviv-arena.pages.dev |
+| Signaling Worker `surviv-arena-signal` | https://surviv-arena-signal.yonalente.workers.dev (`/health`, `wss://.../signal`) |
+
+The Pages build is made with `VITE_ARENA_SIGNAL_URL=wss://surviv-arena-signal.yonalente.workers.dev/signal`, so the
+Worker is the default transport and an invite link is just `https://surviv-arena.pages.dev/?arena=CODE#secret`.
+The Pages site has no Node server behind it: `/api/*` answers the page itself, so `site_info`, accounts and the
+survev lobby do not work there, only the arena does (the client logs one harmless "Unexpected token '<'" error).
+
+The first deploy was made by hand with `wrangler`. After that, `.github/workflows/deploy-cloudflare.yml` deploys the
+Worker and the Pages site on every push to `master`. It needs two repository secrets (Settings > Secrets and
+variables > Actions): `CLOUDFLARE_API_TOKEN` (an API token with "Edit Cloudflare Workers" and "Cloudflare Pages:
+Edit", on that account) and `CLOUDFLARE_ACCOUNT_ID` (the account id, it is not a secret but the job reads it from
+here so that it stays out of `wrangler.toml`). Without them the job skips with a warning. To deploy by hand:
+
+```sh
+pnpm -C workers/signal deploy
+VITE_ARENA_SIGNAL_URL=wss://surviv-arena-signal.yonalente.workers.dev/signal pnpm -C client build
+pnpm -C workers/signal exec wrangler pages deploy ../../client/dist --project-name surviv-arena --branch master
+```
+
+`ALLOWED_ORIGINS` is an exact match, so the preview addresses of Pages (`https://<hash>.surviv-arena.pages.dev`)
+cannot reach the Worker; test a build locally or add its origin on purpose.
+
 Limits worth knowing: a socket may send 200 messages a second and 16 kB each, an address may open 30 sockets and
 create 10 rooms a minute, a socket that does not say `host` or `join` within 30 s is closed, and a room is
 closed 6 hours after it was created. The free plan has a daily request quota, check the current numbers on the
