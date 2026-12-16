@@ -89,15 +89,23 @@ self.onmessage = (e: MessageEvent<ToWorkerMsg>) => {
                     post({ t: "roundOver", round, winner });
                 };
                 if (isStoryMode(msg.mode)) {
-                    const story = new StoryGame(id, round, msg.players, onRoundOver);
+                    const story = new StoryGame(id, round, msg.players, onRoundOver, msg.augments);
                     story.onStoryStatus = (status) => post({ t: "story", round, status });
                     game = story;
                 } else {
-                    game = new ArenaGame(id, getArenaRules(msg.mode), round, msg.players, onRoundOver, msg.map);
+                    game = new ArenaGame(
+                        id,
+                        getArenaRules(msg.mode, msg.augments),
+                        round,
+                        msg.players,
+                        onRoundOver,
+                        msg.map,
+                    );
                 }
                 game.onSpectatorReady = (token) => {
                     post({ t: "spectatorReady", round, token });
                 };
+                game.onAugmentEvent = (event) => post({ t: "augmentEvent", round, ...event });
                 break;
             }
             case "spectate": {
@@ -106,6 +114,10 @@ self.onmessage = (e: MessageEvent<ToWorkerMsg>) => {
             }
             case "setKit": {
                 if (game && game.round === msg.round) game.setKit(msg.id, msg.kit);
+                break;
+            }
+            case "setAugments": {
+                if (game && game.round === msg.round) game.setAugments(msg.id, msg.augments);
                 break;
             }
             case "open": {
