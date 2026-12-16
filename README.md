@@ -1,3 +1,5 @@
+> **Este repositório foi movido para https://github.com/YonaLente/surviv_Arena**
+
 <div align="center">
     <img src="./client/public/img/survev_logo_full.png" alt="Survev logo" style="height: 200px;">
 </div>
