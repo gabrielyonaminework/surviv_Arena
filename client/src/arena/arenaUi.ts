@@ -114,6 +114,9 @@ const CSS = `
 #arena-root .arena-augstrip .arena-augcard .aug-desc { font-size: 11px; line-height: 1.2; }
 #arena-root .arena-augstrip .arena-augcard .aug-kind, #arena-root .arena-augstrip .arena-augcard .aug-have { display: none; }
 #arena-root .arena-augcard { flex: 1 1 0; min-width: 0; box-sizing: border-box; cursor: pointer; border: 2px solid #555; border-radius: 6px; background: rgba(255,255,255,0.08); color: #fff; padding: 8px 6px; font-family: inherit; }
+#arena-root .arena-augcard.chaos { border-color: #b3201f; background: rgba(179,32,31,0.18); }
+#arena-root .arena-augcard.chaos .aug-kind { color: #ff7a6d; font-weight: bold; letter-spacing: 1px; }
+#arena-root .arena-augstrip .arena-augcard.chaos .aug-kind { display: block; font-size: 10px; }
 #arena-root .arena-augcard:hover { border-color: #ffd54a; background: rgba(255,255,255,0.15); }
 #arena-root .arena-augcard .aug-name { font-size: 17px; font-weight: bold; }
 #arena-root .arena-augcard .aug-kind { color: #aaa; font-size: 12px; text-transform: uppercase; }
@@ -982,8 +985,10 @@ export class ArenaUi {
             const def = getAugment(id);
             if (!def) return "";
             const have = counts.get(id) ?? 0;
-            return `<button class="arena-augcard" data-act="pick-augment" data-arg="${esc(id)}">
-                <div class="aug-kind">${def.kind}</div>
+            return `<button class="arena-augcard ${def.chaos ? "chaos" : ""}" data-act="pick-augment" data-arg="${
+                esc(id)
+            }">
+                <div class="aug-kind">${def.chaos ? "CAOS" : def.kind}</div>
                 <div class="aug-name">${esc(def.name)}</div>
                 <div class="aug-desc">${esc(def.desc)}</div>
                 ${have > 0 ? `<div class="aug-have">You have ${have} / ${def.max}</div>` : ""}

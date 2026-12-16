@@ -37,8 +37,10 @@ catálogo que se adapta ao modo e um perfil de caos. O desenho está em `docs/de
 - Um modo novo aceita augments declarando `augmentModes`; nada mais muda no lobby.
 - Quem tinha uma aba antiga com `aug1v1` aberta precisa recarregar (o id do modo não é salvo em lugar
   nenhum; só o kit vai para o `localStorage`).
-- Até o PR 4 do M3b o perfil Caos roda as regras do Normal (só o catálogo de Gungame já muda: as exclusões
-  "moles" caem no Caos); o que o diferencia chega com os augments de caos.
+- Caos (D9 c, D12): mais escolhas por gatilho, gatilhos mais frequentes, `maxPicks` maior, +1 nível nos
+  augments de atributo, tetos de renascimento caem, as exclusões "moles" caem, cada oferta garante 1 cartão de
+  caos. Entram os 7 augments baratos: Glass Cannon, Executioner, Berserker, Thorns, Reload Shield,
+  Bandoleer e Adrenal Surge. Wildfire, Phoenix e Dash ficam para depois (peças novas no jogo base).
 - História (D6 a D8): escolha individual, o gatilho é do grupo; checkpoint = os passos da missão até o M5
   ter salas seguras (D7); os colegas veem as escolhas uns dos outros, só na história (D8 b). Sem relógio,
   o jogo não pausa. Bloodlust, Blast Ward e Adrenaline Rush ficam de fora; Fleet Foot e Regeneration com

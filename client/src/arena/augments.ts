@@ -98,7 +98,12 @@ export interface ArenaAugmentModeRules {
     chaos?: Partial<Omit<ArenaAugmentRules, "profile" | "pool">>;
     /** augments that work in the mode but are not balanced for it, the normal profile leaves them out */
     exclude?: AugmentId[];
+    /** what stays out in the chaos profile too: the ones that have nothing to do in the mode */
+    chaosExclude?: AugmentId[];
 }
+
+/** Levels the chaos profile adds to the limit of the augments that are attributes */
+export const CHAOS_EXTRA_STACKS = 1;
 
 /** The augments that fit a mode with these capabilities and this profile, minus the ones left out */
 export function augmentPool(
@@ -121,9 +126,16 @@ export function resolveAugmentRules(
     capabilities: readonly ModeCapability[],
 ): ArenaAugmentRules {
     const rules = { ...mode.normal, ...(profile === "chaos" ? mode.chaos : undefined) };
-    // the soft exclusions are for the normal profile, chaos brings them back
-    const exclude = profile === "chaos" ? [] : mode.exclude;
-    return { ...rules, profile, pool: augmentPool(capabilities, profile, exclude) };
+    // the soft exclusions are for the normal profile, chaos brings them back (but for what the mode cannot use)
+    const exclude = profile === "chaos" ? mode.chaosExclude : mode.exclude;
+    const limits = { ...rules.limits };
+    if (profile === "chaos") {
+        // higher ceilings: one more level of every attribute, unless the mode sets its own limit
+        for (const def of AugmentCatalog) {
+            if (def.kind === "attribute" && limits[def.id] === undefined) limits[def.id] = def.max + CHAOS_EXTRA_STACKS;
+        }
+    }
+    return { ...rules, limits, profile, pool: augmentPool(capabilities, profile, exclude) };
 }
 
 /** Ammo that each weapon family of the "damage" augments uses (see `ammo` of the gun defs) */
@@ -175,6 +187,21 @@ export const AugmentValues = {
     death_blast: { cooldown: 1 },
     /** once per round and stack: when a hit leaves you below `below` health, you heal `heal` */
     second_wind: { below: 25, heal: 35 },
+    // chaos (only in the chaos profile, see `AugmentDef.chaos`)
+    /** fraction of damage added to what you deal and to what you take (hits and explosions, not gas) */
+    glass_cannon: { dealt: 0.3, taken: 0.2 },
+    /** fraction of damage added against an enemy under `below` health */
+    executioner: { bonus: 0.25, below: 40 },
+    /** fraction of damage added when your health is at 0, fading to nothing at full health */
+    berserker: { maxBonus: 0.4 },
+    /** fraction of the damage of a bullet or a blow that goes back to who dealt it (not explosions, not gas) */
+    thorns: { reflect: 0.15 },
+    /** seconds of protection when you start to reload, at most once per `cooldown` seconds */
+    reload_shield: { seconds: 0.5, cooldown: 8 },
+    /** frag grenades given on every kill (up to what the backpack holds) */
+    bandoleer: { frag: 1 },
+    /** when a hit takes you under `below` health: `seconds` of haste, at most once per `cooldown` seconds */
+    adrenal_surge: { below: 50, seconds: 3, cooldown: 12 },
 } as const;
 
 export type AugmentId = keyof typeof AugmentValues;
@@ -327,6 +354,65 @@ export const AugmentCatalog: AugmentDef[] = [
         max: 2,
         kind: "effect",
     },
+    // the chaos ones: stronger or stranger, only in the chaos profile
+    {
+        id: "glass_cannon",
+        name: "Glass Cannon",
+        desc: `Deal ${pct(V.glass_cannon.dealt)} more damage, take ${pct(V.glass_cannon.taken)} more`,
+        max: 2,
+        kind: "effect",
+        chaos: true,
+    },
+    {
+        id: "executioner",
+        name: "Executioner",
+        desc: `+${pct(V.executioner.bonus)} damage against enemies under ${V.executioner.below}% health`,
+        max: 2,
+        kind: "effect",
+        chaos: true,
+    },
+    {
+        id: "berserker",
+        name: "Berserker",
+        desc: `The lower your health, the more damage you deal: up to +${pct(V.berserker.maxBonus)}`,
+        max: 2,
+        kind: "effect",
+        chaos: true,
+    },
+    {
+        id: "thorns",
+        name: "Thorns",
+        desc: `${pct(V.thorns.reflect)} of the bullet and melee damage you take goes back to who dealt it`,
+        max: 2,
+        kind: "effect",
+        chaos: true,
+    },
+    {
+        id: "reload_shield",
+        name: "Reload Shield",
+        desc:
+            `Starting a reload protects you for ${V.reload_shield.seconds}s (once every ${V.reload_shield.cooldown}s)`,
+        max: 1,
+        kind: "effect",
+        chaos: true,
+    },
+    {
+        id: "bandoleer",
+        name: "Bandoleer",
+        desc: `Every kill gives you ${V.bandoleer.frag} frag grenade`,
+        max: 2,
+        kind: "effect",
+        chaos: true,
+    },
+    {
+        id: "adrenal_surge",
+        name: "Adrenal Surge",
+        desc:
+            `When a hit takes you under ${V.adrenal_surge.below} health, haste for ${V.adrenal_surge.seconds}s (once every ${V.adrenal_surge.cooldown}s)`,
+        max: 1,
+        kind: "effect",
+        chaos: true,
+    },
 ];
 
 export function getAugment(id: string): AugmentDef | undefined {
@@ -342,10 +428,10 @@ export function augmentStacks(picked: readonly string[], id: string) {
     return picked.filter((p) => p === id).length;
 }
 
-/** Most times `id` can be picked: the `max` of the augment, or the limit of the mode when it is lower */
+/** Most times `id` can be picked: the `max` of the augment, or the limit the mode set for it (`limits`) */
 export function augmentLimit(id: string, limits: Partial<Record<string, number>> = {}) {
     const def = getAugment(id);
-    return def ? Math.min(def.max, limits[id] ?? Infinity) : 0;
+    return def ? limits[id] ?? def.max : 0;
 }
 
 /** false for an unknown augment or one that reached its stack limit */
@@ -364,11 +450,19 @@ export function drawAugmentOffer(
     count = AUGMENT_OFFER_SIZE,
     pool: readonly AugmentId[] = augmentPool([], "normal"),
     limits?: Partial<Record<string, number>>,
+    chaosCard = false,
 ) {
     const left = pool.filter((id) => canPickAugment(picked, id, limits));
     const offer: AugmentId[] = [];
     while (offer.length < count && left.length > 0) {
         offer.push(left.splice(Math.floor(rng() * left.length), 1)[0]);
+    }
+    // the chaos profile offers at least one of its own augments, when there is one left to offer
+    if (chaosCard && offer.length > 0 && !offer.some((id) => getAugment(id)?.chaos)) {
+        const chaos = left.filter((id) => getAugment(id)?.chaos);
+        if (chaos.length > 0) {
+            offer[Math.floor(rng() * offer.length)] = chaos[Math.floor(rng() * chaos.length)];
+        }
     }
     return offer;
 }
@@ -468,6 +562,7 @@ export class AugmentDraft {
             AUGMENT_OFFER_SIZE,
             this.rules?.pool,
             this.rules?.limits,
+            this.rules?.profile === "chaos",
         );
     }
 

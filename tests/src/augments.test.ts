@@ -61,8 +61,19 @@ function seeded(seed: number) {
 
 describe("Augment catalog", () => {
     test("Has 15 to 20 augments, each one with its numbers", () => {
-        expect(AugmentCatalog.length).toBeGreaterThanOrEqual(15);
-        expect(AugmentCatalog.length).toBeLessThanOrEqual(20);
+        // the usual ones (with Gun Training of the Gungame) and, apart, the 7 of the chaos profile
+        const usual = AugmentCatalog.filter((a) => !a.chaos);
+        expect(usual.length).toBeGreaterThanOrEqual(15);
+        expect(usual.length).toBeLessThanOrEqual(20);
+        expect(AugmentCatalog.filter((a) => a.chaos).map((a) => a.id)).toEqual([
+            "glass_cannon",
+            "executioner",
+            "berserker",
+            "thorns",
+            "reload_shield",
+            "bandoleer",
+            "adrenal_surge",
+        ]);
         const ids = AugmentCatalog.map((a) => a.id);
         expect(ids).toHaveNoDuplicates();
         expect(Object.keys(AugmentValues).sort()).toEqual([...ids].sort());
@@ -274,7 +285,11 @@ describe("Augments as an option of the room", () => {
                 const rules = getArenaRules(mode, option);
                 const base = getArenaRules(mode);
                 expect(rules.augments?.profile).toBe(option);
-                expect(rules.augments?.triggers).toEqual([{ on: "intermission", picks: 1 }]);
+                expect(rules.augments?.triggers).toEqual(
+                    option === "normal"
+                        ? [{ on: "intermission", picks: 1 }]
+                        : [{ on: "start", picks: 1 }, { on: "intermission", picks: 2 }],
+                );
                 expect(rules.intermission).toBe(AUGMENT_INTERMISSION);
                 expect(rules.teamSize).toBe(base.teamSize);
                 expect(rules.teamCount).toBe(base.teamCount);

@@ -374,6 +374,11 @@ const ROUNDS_AUGMENTS: ArenaAugmentModeRules = {
         maxPicks: 4,
         limits: {},
     },
+    // chaos: 1 choice before the match and 2 in each interval, up to 9
+    chaos: {
+        triggers: [{ on: "start", picks: 1 }, { on: "intermission", picks: 2 }],
+        maxPicks: 9,
+    },
 };
 
 /** Seconds to choose in the middle of a match (`kills` and `deaths` triggers) */
@@ -397,6 +402,17 @@ const DEATHMATCH_AUGMENTS: ArenaAugmentModeRules = {
         maxPicks: 3,
         limits: RESPAWN_LIMITS,
     },
+    // chaos: 2 before the match, a choice every 3 kills (3rd, 6th, 9th, 12th) and, to help who is losing,
+    // one every 4 deaths (up to 2), up to 8; the limits of the respawn go away
+    chaos: {
+        triggers: [
+            { on: "start", picks: 2 },
+            { on: "kills", every: 3, picks: 1, scope: "player", max: 4 },
+            { on: "deaths", every: 4, picks: 1, max: 2 },
+        ],
+        maxPicks: 8,
+        limits: {},
+    },
 };
 
 /**
@@ -411,6 +427,17 @@ const TEAM_DEATHMATCH_AUGMENTS: ArenaAugmentModeRules = {
         pickSeconds: AUGMENT_PICK_SECONDS,
         maxPicks: 4,
         limits: RESPAWN_LIMITS,
+    },
+    // chaos: 2 before the match, every 3 kills of the team (3rd to 12th) for each player of the team and one
+    // every 4 deaths of the player (up to 2), up to 8
+    chaos: {
+        triggers: [
+            { on: "start", picks: 2 },
+            { on: "kills", every: 3, picks: 1, scope: "team", max: 4 },
+            { on: "deaths", every: 4, picks: 1, max: 2 },
+        ],
+        maxPicks: 8,
+        limits: {},
     },
 };
 
@@ -427,6 +454,12 @@ const GUNGAME_AUGMENTS: ArenaAugmentModeRules = {
         pickSeconds: AUGMENT_PICK_SECONDS,
         maxPicks: 3,
         limits: RESPAWN_LIMITS,
+    },
+    // chaos: 2 before the match and every 3 kills (3rd, 6th, 9th), up to 5; the weapon families and Death Blast return
+    chaos: {
+        triggers: [{ on: "start", picks: 2 }, { on: "kills", every: 3, picks: 1, scope: "player", max: 3 }],
+        maxPicks: 5,
+        limits: {},
     },
     exclude: ["smg_damage", "rifle_damage", "shotgun_damage", "death_blast"],
 };
@@ -447,7 +480,14 @@ const STORY_AUGMENTS: ArenaAugmentModeRules = {
         limits: { fleet: 2, regen: 2 },
         teamSees: true,
     },
+    // chaos: 2 at the start and 2 at each checkpoint, up to 6; Bloodlust returns, the other two have nothing to do here
+    chaos: {
+        triggers: [{ on: "start", picks: 2 }, { on: "checkpoint", picks: 2 }],
+        maxPicks: 6,
+        limits: {},
+    },
     exclude: ["bloodlust", "blast_ward", "adrenaline"],
+    chaosExclude: ["blast_ward", "adrenaline"],
 };
 
 /** What the augments check of a mode to leave out what would break it (`AugmentDef.needs` and `forbids`) */
