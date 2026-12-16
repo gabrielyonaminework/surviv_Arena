@@ -7,6 +7,7 @@ import {
     MAX_PEERS_PER_ROOM,
     parseClientMsg,
     ROOM_TTL_MS,
+    sameAuth,
 } from "./protocol.ts";
 
 /** What each socket carries across hibernation (`serializeAttachment`, 2 kB at most) */
@@ -74,6 +75,7 @@ export class SignalRoom extends DurableObject {
                 if (peer.role !== "host" || peer.peerId) return;
                 peer.peerId = "host";
                 this.save(ws, peer);
+                if (msg.auth) await this.ctx.storage.put("auth", msg.auth);
                 this.send(ws, { t: "room", room: peer.code, peerId: "host" });
                 break;
             }
@@ -81,6 +83,9 @@ export class SignalRoom extends DurableObject {
                 if (peer.role !== "guest" || peer.peerId) return;
                 const host = this.findHost();
                 if (msg.room !== peer.code || !host) return this.refuse(ws, "room_not_found");
+                // the secret of the invite: the host sent a hash of it, a guest must send the same
+                const auth = await this.ctx.storage.get<string>("auth");
+                if (auth && !sameAuth(auth, msg.auth)) return this.refuse(ws, "invalid_secret");
                 if (this.guests().length + 1 >= MAX_PEERS_PER_ROOM) return this.refuse(ws, "room_full");
                 const next = (await this.ctx.storage.get<number>("next")) ?? 1;
                 await this.ctx.storage.put("next", next + 1);

@@ -4,8 +4,8 @@
  *
  * Protocol (JSON), same for every transport (see server/src/arenaSignal.ts):
  *  client -> server
- *    { t: "host" }                       create a room, you are the host
- *    { t: "join", room: string }         join a room as a guest
+ *    { t: "host", auth? }                create a room, you are the host. `auth`: hash of the secret of the invite
+ *    { t: "join", room: string, auth? }  join a room as a guest, `auth` must equal the one of the host
  *    { t: "signal", to: string, data }   relay data to another peer of the room
  *  server -> client
  *    { t: "room", room, peerId }         room created / joined, peerId is your id
@@ -13,7 +13,7 @@
  *    { t: "peerLeft", peerId }           (host only) a guest left
  *    { t: "hostLeft" }                   (guests only) the host left, room is closed
  *    { t: "signal", from, data }         data relayed from another peer
- *    { t: "error", error }               room_not_found | room_full | invalid_msg
+ *    { t: "error", error }               room_not_found | room_full | invalid_secret | invalid_msg
  */
 
 export type SignalMsg =
@@ -29,8 +29,8 @@ export type SignalData =
     | { kind: "ice"; candidate: RTCIceCandidateInit };
 
 export type SignalClientMsg =
-    | { t: "host" }
-    | { t: "join"; room: string }
+    | { t: "host"; auth?: string }
+    | { t: "join"; room: string; auth?: string }
     | { t: "signal"; to: string; data: SignalData };
 
 export type SignalTransportKind = "http" | "worker" | "trystero";

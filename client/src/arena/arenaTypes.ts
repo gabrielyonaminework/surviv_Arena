@@ -286,7 +286,10 @@ export interface ArenaLobbyState {
 // Messages sent over the "ctl" RTC data channel (JSON)
 //
 export type ArenaCtlMsg =
-    | { t: "hello"; name: string; kit: string }
+    /** `version`: the build of the guest (`arenaVersion()`), missing on older builds */
+    | { t: "hello"; name: string; kit: string; version?: string }
+    /** host -> guest: the build of the host, so the guest can warn when it is another one */
+    | { t: "version"; version: string }
     | { t: "lobby"; state: ArenaLobbyState; you: string }
     | { t: "setKit"; kit: string }
     | { t: "setTeam"; team: ArenaTeam }

@@ -30,6 +30,7 @@ import {
     isStoryMode,
 } from "./arenaTypes.ts";
 import { type AugmentRoomOption, getAugment, nextAugmentOption } from "./augments.ts";
+import { inviteHash, parseInvite } from "./signal/arenaInvite.ts";
 import { BUILD_SIGNAL_URL, currentSignalConfig } from "./signal/createSignalTransport.ts";
 import { inviteSignalParams } from "./signal/signalConfig.ts";
 
@@ -316,10 +317,10 @@ export class ArenaUi {
     }
 
     /** Joins a room straight away, used by the invite links */
-    joinRoom(code: string) {
+    joinRoom(code: string, secret?: string) {
         const room = code.trim().toUpperCase();
         if (this.session || !/^[A-Z0-9]{4,8}$/.test(room)) return;
-        this.createSession(false, room);
+        this.createSession(false, room, secret);
     }
 
     inviteLink() {
@@ -332,7 +333,8 @@ export class ArenaUi {
         for (const [key, value] of Object.entries(inviteSignalParams(currentSignalConfig(), BUILD_SIGNAL_URL))) {
             url.searchParams.set(key, value);
         }
-        url.hash = "";
+        // the secret is only in the # part, which the browser never sends to a server
+        url.hash = this.session?.inviteSecret ? inviteHash(this.session.inviteSecret) : "";
         return url.toString();
     }
 
@@ -347,7 +349,7 @@ export class ArenaUi {
     // Session lifecycle
     //
 
-    private createSession(host: boolean, room = "") {
+    private createSession(host: boolean, room = "", secret?: string) {
         const events = {
             onLobby: (state: ArenaLobbyState) => {
                 if (state.phase === "intermission" && !this.intermissionStart) {
@@ -388,7 +390,7 @@ export class ArenaUi {
         this.menuOpen = false;
         this.session = host
             ? new ArenaHostSession(events, name, this.kit, this.createMode, this.createAugments)
-            : new ArenaGuestSession(events, room, name, this.kit);
+            : new ArenaGuestSession(events, room, name, this.kit, secret);
         this.render(true);
     }
 
@@ -427,12 +429,13 @@ export class ArenaUi {
                 break;
             case "join": {
                 const input = this.root.querySelector<HTMLInputElement>("#arena-join-code");
-                const code = (input?.value ?? "").trim().toUpperCase();
-                if (code.length < 4) {
-                    this.error = "Enter the room code";
+                // the whole invite link works too, it is the one that carries the secret
+                const invite = parseInvite(input?.value ?? "", ARENA_INVITE_PARAM);
+                if (!invite) {
+                    this.error = "Paste the invite link or enter the room code";
                     break;
                 }
-                this.createSession(false, code);
+                this.createSession(false, invite.room, invite.secret);
                 break;
             }
             case "select-link":
@@ -666,7 +669,7 @@ export class ArenaUi {
         }</div>
             <div class="arena-row"><button class="arena-btn green" data-act="create">Create room</button></div>
             <div class="arena-row">
-                <input id="arena-join-code" class="arena-input" maxlength="8" placeholder="Room code" autocomplete="off" />
+                <input id="arena-join-code" class="arena-input" maxlength="300" placeholder="Invite link or room code" autocomplete="off" />
                 <button class="arena-btn" data-act="join">Join room</button>
             </div>
             <div class="arena-row"><button class="arena-btn grey" data-act="close-menu">Back</button></div>
