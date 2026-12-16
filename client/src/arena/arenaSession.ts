@@ -3,6 +3,7 @@ import type { Connection } from "../../../shared/net/connection.ts";
 import { ARENA_DEFAULT_BOT_LEVEL, ARENA_MAX_BOTS, type ArenaBotLevel, isArenaBotLevel } from "./arenaBots.ts";
 import { LocalConnection, RtcConnection } from "./arenaConnections.ts";
 import { ArenaCtlQueue } from "./arenaCtlQueue.ts";
+import { IceTracker, SignalTransportLabels } from "./arenaIceReport.ts";
 import { NET_SAMPLE_MS, NetSampler, registerNetStats, unregisterNetStats } from "./arenaNetStats.ts";
 import { getArenaRules, hasStartWindow, intermissionSeconds, lobbyRules, modeHasAugments } from "./arenaRules.ts";
 import {
@@ -28,7 +29,7 @@ import {
 } from "./arenaTypes.ts";
 import { type ArenaAugmentView, AugmentDraft, type AugmentEvent, type AugmentRoomOption } from "./augments.ts";
 import { createSignalTransport } from "./signal/createSignalTransport.ts";
-import type { SignalData, SignalMsg, SignalTransport } from "./signal/signalTransport.ts";
+import type { SignalData, SignalMsg, SignalTransport, SignalTransportKind } from "./signal/signalTransport.ts";
 
 /**
  * Peer to peer arena session.
@@ -180,6 +181,11 @@ export abstract class ArenaSession {
     /** takes one of the augments offered between the rounds */
     abstract pickAugment(id: string): void;
     abstract close(reason?: string): void;
+    /** how this session finds the other peers, shown on the lobby */
+    abstract get signalKind(): SignalTransportKind;
+    get signalLabel(): string {
+        return SignalTransportLabels[this.signalKind];
+    }
 }
 
 //
@@ -191,10 +197,14 @@ interface HostPeer {
     pc: RTCPeerConnection;
     ctl: RTCDataChannel;
     net: NetSampler;
+    ice: IceTracker;
 }
 
 export class ArenaHostSession extends ArenaSession {
     readonly isHost = true;
+    get signalKind() {
+        return this.signal.kind;
+    }
     private signal: SignalTransport;
     private peers = new Map<string, HostPeer>();
     private worker: Worker;
@@ -295,13 +305,21 @@ export class ArenaHostSession extends ArenaSession {
     private async addPeer(peerId: string) {
         const pc = new RTCPeerConnection({ iceServers: getIceServers() });
         const ctl = pc.createDataChannel("ctl", { ordered: true });
-        const peer: HostPeer = { id: peerId, pc, ctl, net: new NetSampler(pc) };
-        registerNetStats(peerId, () => ({ ...peer.net.summary(), name: this.playerName(peerId) }));
+        const peer: HostPeer = { id: peerId, pc, ctl, net: new NetSampler(pc), ice: new IceTracker(pc) };
+        registerNetStats(peerId, () => ({
+            ...peer.net.summary(),
+            name: this.playerName(peerId),
+            ice: peer.ice.summary(),
+            signal: this.signal.kind,
+        }));
         this.peers.set(peerId, peer);
 
         wirePeerSignaling(pc, this.signal, peerId);
 
         pc.onconnectionstatechange = () => {
+            if (pc.connectionState === "failed") {
+                this.events.onStatus(`${this.playerName(peerId)} could not connect: ${peer.ice.failureReason()}`);
+            }
             if (pc.connectionState === "failed" || pc.connectionState === "closed") {
                 this.removePeer(peerId);
             }
@@ -1036,6 +1054,9 @@ export class ArenaHostSession extends ArenaSession {
 
 export class ArenaGuestSession extends ArenaSession {
     readonly isHost = false;
+    get signalKind() {
+        return this.signal.kind;
+    }
     private signal: SignalTransport;
     private pc: RTCPeerConnection;
     private ctl: RTCDataChannel | null = null;
@@ -1047,6 +1068,7 @@ export class ArenaGuestSession extends ArenaSession {
     private askedReady: boolean | undefined;
     /** this guest's own view of its connection to the host */
     readonly net: NetSampler;
+    private ice: IceTracker;
     private netTimer = 0;
 
     constructor(
@@ -1063,7 +1085,8 @@ export class ArenaGuestSession extends ArenaSession {
         this.netTimer = window.setInterval(() => {
             this.net.sample().catch((err) => console.warn("Failed to read arena stats", err));
         }, NET_SAMPLE_MS);
-        registerNetStats("you", () => this.net.summary());
+        this.ice = new IceTracker(this.pc);
+        registerNetStats("you", () => ({ ...this.net.summary(), ice: this.ice.summary(), signal: this.signal.kind }));
         this.pc.ondatachannel = (e) => {
             if (e.channel.label === "ctl") this.setupCtl(e.channel);
         };
@@ -1073,7 +1096,7 @@ export class ArenaGuestSession extends ArenaSession {
                 this.connected = true;
             } else if (state === "failed") {
                 this.close(
-                    "Could not connect to the host (P2P connection failed, a TURN server may be needed)",
+                    `Could not connect to the host: ${this.ice.failureReason()}`,
                 );
             } else if (state === "closed" || (state === "disconnected" && this.connected)) {
                 // "disconnected" can recover, give it a moment

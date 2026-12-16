@@ -892,7 +892,8 @@ export class ArenaUi {
                <input class="arena-input arena-link" data-act="select-link" readonly value="${
                 esc(this.inviteLink())
             }" />
-               <div class="arena-sub">Click the code to copy the invite link · ${goal}</div>`
+               <div class="arena-sub">Click the code to copy the invite link · ${goal}</div>
+               <div class="arena-sub" data-signal="${s.signalKind}">Signaling: ${esc(s.signalLabel)}</div>`
             : "";
 
         return `
