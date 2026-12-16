@@ -7,8 +7,9 @@ jogadores se encontrarem (código da sala) e trocarem os dados de conexão.
 ## Como jogar
 
 1. No menu principal, clique em **Arena 1v1 · 2v2 · 3v3 · 1v1v1**.
-2. Escolha o kit e o modo e clique em **Create room**. Compartilhe o código de 5 letras.
-3. Os amigos clicam em **Arena**, digitam o código e clicam em **Join room**, depois em **Ready**.
+2. Escolha o kit e o modo e clique em **Create room**. Compartilhe o **link de convite** (clique no código para
+   copiar): ele leva o código de 8 caracteres e um segredo depois do `#`. Só o código não basta para entrar.
+3. Os amigos abrem o link (ou clicam em **Arena**, colam o link no campo e clicam em **Join room**), depois em **Ready**.
 4. Com todos os times completos e todos prontos, o anfitrião clica em **Start match**. O anfitrião
    pode completar um time com bots (**+ bot**, veja a seção "Bots").
 
@@ -69,9 +70,12 @@ Rifleman (SCAR-H + MP220). Eles ficam em `client/src/arena/arenaTypes.ts` (`Aren
 - **Mapa**: `shared/defs/maps/arenaDefs.ts` (mapa `arena`) tem cerca de 160×160 (200×200 no 3v3),
   sem rios, prédios nem aviões, e define estágios de gás próprios (`gameConfig.gasStages`). Os mapas
   feitos à mão estão em "Mapas".
-- **Sinalização**: `server/src/arenaSignal.ts`, uma rota WebSocket `/arena_signal` no servidor de
-  API que só repassa oferta, resposta e candidatos ICE dentro da sala. Nenhum tráfego de jogo
-  passa por ela.
+- **Sinalização**: `client/src/arena/signal/` (interface `SignalTransport`) com três transportes, escolhidos por
+  `?signal=http|worker|trystero`: `http` é `server/src/arenaSignal.ts`, uma rota WebSocket `/arena_signal` no
+  servidor de API (o padrão); `worker` é o Cloudflare Worker de `workers/signal/` (um Durable Object por sala);
+  `trystero` usa relays do Trystero (plano B). Todos só repassam oferta, resposta e candidatos ICE dentro da sala.
+  Nenhum tráfego de jogo passa por eles. Decisão e passo a passo: `docs/decisions/0012-networking.md` e
+  `HOSTING.md` ("Signaling on Cloudflare").
 - **Código do servidor no navegador**: `client/vite-plugins/arenaHostPlugin.ts` troca
   `server/src/config.ts` (que usa `fs`) por `client/src/arena/host/serverConfig.ts`. O
   `node:util` usa o alias `nodeUtilShim.ts` definido em `vite.config.mts`.

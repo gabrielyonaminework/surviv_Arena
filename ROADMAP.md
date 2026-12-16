@@ -23,6 +23,7 @@ As Issues do GitHub estão ligadas: cada item **aberto** deste arquivo é uma is
 - [x] F3: bots de jogo (jogador sem cliente, navegação A\*, percepção, mira com erro por nível, estados patrulhar/perseguir/atacar/fugir/curar, `BotManager`), **+ bot** por time no lobby; máximo de 8 por sala e os níveis Easy/Normal/Hard são provisórios (ver `ARENA.md` e `docs/decisions/0009-bots.md`), commits 4d67dede, b8889442, 5f9d47ad e 14d44ec7
 - [x] F4: mapas feitos à mão e mapa por modo: `mapGen.layout` no `MapDef`, nascimento e renascimento por lista de pontos (`ArenaMaps`), `ArenaRules.maps` no lugar de `mapName`, escolha do anfitrião no lobby (os convidados veem o mapa), teste por mapa, planta em SVG e rota `?arenaMap=<id>`; mapas **Rua Sem Saída** (Deathmatch, Team Deathmatch e Gungame) e **Pátio Quadrado** (1v1, 2v2, 1v1v1, Deathmatch e Gungame). Mapa não quadrado funciona. Praia de 12 e grama de 12 nos mapas novos (com 18 e 6 o cliente desenhava a ilha toda como areia). Ver `ARENA.md` e `docs/decisions/0010-hand-made-maps.md`, commits 2681ee62 e bbeba1aa
 - [x] Repo preparado para agentes: `AGENTS.md`, `CONTRIBUTING.md` (fluxo de branches, merge com CI verde e revisão opcional), templates de PR e issue, CI em PR para dev e master, `CODEOWNERS`, `NOTICE.md`, `docs/decisions/` e script das issues, commits 9c410711, 409552df, cc5fade9, 7b3407fd, e999bc96 e 592d4c7a
+- [x] D1 (fatias que não dependem da conta Cloudflare): SSDP por interface, `SignalTransport`, caminho e motivo da falha na tela, Worker + Durable Object de sinalização testado localmente, convite com segredo e aviso de versão, adaptador Trystero (plano B). O D1 inteiro continua aberto: falta a conta, o deploy, o app e o TURN (ver D1 e `docs/decisions/0012-networking.md`), PRs #20, #30, #32, #36, #37 e o da fatia 6
 - [x] Hospedagem em casa: o IP público é descoberto sozinho (`arenaAutoPublicUrl`) e o link de convite acompanha a troca sem reiniciar a API; a porta 3000 aberta por UPnP é renovada antes de expirar (`arenaUpnp`, desligado por padrão), sem dependência nova (ver `HOSTING.md`, `ARENA.md` e `docs/decisions/0006-home-hosting.md`), commit 87a1e156
 
 ## Fundações
@@ -260,16 +261,35 @@ Objetivo: quem abre o executável já vê o lobby e fica pronto para receber con
 custo e a maior segurança. O app descobre e mostra o convite, com botão de copiar. Hoje os amigos entram por
 `http://<IP público>:3000` (UPnP no roteador) e a abertura expira.
 
-Situação: **aguardando decisão** do usuário. Só a pesquisa e o desenho existem, em `docs/design/networking.md`
-(diagnóstico do UPnP, arquiteturas A a F, tabela comparativa, recomendação, fatias de entrega e decisões). Nenhum código mudou.
+Situação: **decidido e em andamento**. O desenho (`docs/design/networking.md`) foi aprovado e a decisão está em
+`docs/decisions/0012-networking.md`. As fatias que não dependem da conta Cloudflare já têm código; falta a conta (e o
+deploy), o app (PWA, depois Tauri) e a medição de TURN.
 
-- Achado: o UPnP do roteador responde; o cliente de `server/src/api/upnp.ts` não acha o roteador porque o multicast SSDP sai
-  pela interface errada (adaptadores virtuais). Conserto proposto: busca por interface (fatia 1, independe das decisões).
-- Recomendação (a decidir): cliente estático em HTTPS + sinalização mínima em Cloudflare Workers/Durable Objects + STUN, com
-  TURN só se medir necessidade; casca de app em duas etapas (PWA, depois Tauri se pedirem o `.exe`). Plano B: Trystero.
-- Em aberto (decisão do usuário): caminho principal, dono da conta Cloudflare, forma do app, assinatura de código, TURN,
-  privacidade do IP. A tabela está na seção 7 do documento.
-- Substitui o item "TURN para redes com NAT restritivo" do backlog técnico, se o caminho E for escolhido.
+- Decidido: caminho principal **E** (cliente estático + sinalização mínima em Cloudflare Workers com Durable Objects +
+  STUN); plano B **D** (adaptador Trystero atrás da mesma interface); **A** (servidor local + UPnP) fica como modo
+  avançado. Conta Cloudflare nova do projeto, com os dois admins. App: PWA primeiro, Tauri só se pedirem o `.exe`; o
+  convidado não precisa de `.exe`. TURN: começar sem e ligar o da Cloudflare se aparecer falha real (#27). Convite com
+  código maior e segredo no link. Assinatura de código (só se houver `.exe`): SignPath.
+- Entrou (PRs para a `dev`):
+  - [x] SSDP por interface em `server/src/api/upnp.ts` (o multicast saía pela interface errada): PR #20. A busca de
+    leitura nesta casa agora acha o roteador (192.168.15.1, MiniUPnPd).
+  - [x] `SignalTransport` no cliente (`client/src/arena/signal/`), com `HttpSignalTransport` (servidor local): PR #30.
+  - [x] Lobby mostra o transporte de sinalização e, quando o WebRTC falha, o motivo provável (sem srflx, rede fechada,
+    precisa de TURN); `arenaNetStats()` mostra os candidatos ICE: PR #32.
+  - [x] Worker + Durable Object de sinalização em `workers/signal/` (limites, CORS por origem, expiração de sala),
+    `WorkerSignalTransport`, seletor `?signal=http|worker|trystero` e a seção "Signaling on Cloudflare" do `HOSTING.md`:
+    PR #36. Testado só localmente (`wrangler dev` e Miniflare).
+  - [x] Convite com código de 8 caracteres (CSPRNG), segredo no `#` do link (o servidor só vê o hash) e aviso de versão
+    diferente entre cliente e anfitrião, nos transportes http e worker: PR #37.
+  - [x] Adaptador Trystero (`TrysteroSignalTransport`, plano B), carregado sob demanda, com relays públicos do Nostr ou
+    um relay próprio (`@trystero-p2p/ws-relay`): PR da fatia 6.
+- Espera a conta Cloudflare: criar a conta, `wrangler deploy` do Worker, trocar `ALLOWED_ORIGINS`, publicar o cliente
+  estático (Cloudflare Pages) com `VITE_ARENA_SIGNAL_URL` (passo a passo na seção "Signaling on Cloudflare" do `HOSTING.md`).
+  Sem isso o padrão continua sendo o servidor local (`http`).
+- Falta: cliente que funciona sem `/api` (hoje chama `/api/site_info`), PWA com `?autohost=1` e botão de copiar o convite,
+  Tauri (só se pedirem o `.exe`), TURN (#27), diagnóstico de conexão com teste de STUN.
+- O item "TURN para redes com NAT restritivo" do backlog técnico (#27) continua aberto: liga só se a medição de `ice` e
+  `paths` em `arenaNetStats()` mostrar falha real.
 - Critério de pronto (depois da decisão): um anfitrião abre o app, copia o convite e um convidado de outra rede entra pelo
   navegador sem ninguém mexer em roteador ou firewall.
 

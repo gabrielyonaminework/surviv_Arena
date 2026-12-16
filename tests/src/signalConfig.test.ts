@@ -9,8 +9,17 @@ describe("resolveSignalConfig", () => {
         expect(resolveSignalConfig("")).toEqual({ kind: "http" });
         expect(resolveSignalConfig("?arena=ABCDE")).toEqual({ kind: "http" });
         expect(resolveSignalConfig("?signal=nonsense")).toEqual({ kind: "http" });
-        // not available yet
-        expect(resolveSignalConfig("?signal=trystero")).toEqual({ kind: "http" });
+    });
+
+    test("Trystero needs no address: the public relays are the default, a relay of our own is optional", () => {
+        expect(resolveSignalConfig("?signal=trystero")).toEqual({ kind: "trystero" });
+        expect(resolveSignalConfig("?signal=trystero&signalUrl=ws%3A%2F%2F127.0.0.1%3A9601")).toEqual({
+            kind: "trystero",
+            url: "ws://127.0.0.1:9601/",
+        });
+        // the Worker of the build is not a Trystero relay
+        expect(resolveSignalConfig("?signal=trystero", WORKER)).toEqual({ kind: "trystero" });
+        expect(resolveSignalConfig("?signal=trystero&signalUrl=javascript:1")).toEqual({ kind: "trystero" });
     });
 
     test("the query picks the Worker and its address", () => {
@@ -44,6 +53,11 @@ describe("inviteSignalParams", () => {
     test("any other transport is named in the link", () => {
         expect(inviteSignalParams({ kind: "worker", url: WORKER })).toEqual({ signal: "worker", signalUrl: WORKER });
         expect(inviteSignalParams({ kind: "http" }, WORKER)).toEqual({ signal: "http" });
+        expect(inviteSignalParams({ kind: "trystero" })).toEqual({ signal: "trystero" });
+        expect(inviteSignalParams({ kind: "trystero", url: "ws://127.0.0.1:9601/" })).toEqual({
+            signal: "trystero",
+            signalUrl: "ws://127.0.0.1:9601/",
+        });
     });
 
     test("what the link adds is read back as the same transport", () => {

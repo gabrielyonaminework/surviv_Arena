@@ -1020,7 +1020,7 @@ export class ArenaGuestSession extends ArenaSession {
             case "error":
                 this.close(
                     msg.error === "room_not_found"
-                        ? "Room not found"
+                        ? "Room not found (is the invite link complete?)"
                         : msg.error === "room_full"
                         ? "Room is full"
                         : msg.error === "invalid_secret"

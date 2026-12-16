@@ -330,6 +330,21 @@ host):
 |---|---|
 | nothing, or `?signal=http` | the local server (`/arena_signal`) |
 | `?signal=worker&signalUrl=wss://<worker>/signal` | the Worker |
+| `?signal=trystero` | [Trystero](https://github.com/dmotz/trystero) over the public Nostr relays (plan B, no server of ours) |
+| `?signal=trystero&signalUrl=ws://<host>:<port>` | Trystero over a relay of your own (`@trystero-p2p/ws-relay`) |
+
+Trystero needs no account and no server of the project, but it depends on public relays that nobody guarantees, and
+it opens one extra WebRTC link between the peers of a room for the handshakes. The room is protected by the secret
+of the invite link (it is the room password, so a wrong or missing secret ends as "Room not found" after 20 s). To
+try it with a relay on this computer, run the one that ships with the library (Node 22 or newer, `ws` installed):
+
+```js
+import { createWsRelayServer } from "@trystero-p2p/ws-relay/server";
+const relay = createWsRelayServer({ port: 9601, host: "127.0.0.1" });
+await relay.ready;
+```
+
+and open `http://127.0.0.1:3000/?signal=trystero&signalUrl=ws%3A%2F%2F127.0.0.1%3A9601`.
 
 **Try it on this computer (no Cloudflare account, no login).** Wrangler runs the Worker locally on port 8787:
 
