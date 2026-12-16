@@ -1,6 +1,5 @@
 import type { MapDefKey } from "../../../shared/defs/mapDefs.ts";
 import type { Connection } from "../../../shared/net/connection.ts";
-import { api } from "../api.ts";
 import { ARENA_DEFAULT_BOT_LEVEL, ARENA_MAX_BOTS, type ArenaBotLevel, isArenaBotLevel } from "./arenaBots.ts";
 import { LocalConnection, RtcConnection } from "./arenaConnections.ts";
 import { ArenaCtlQueue } from "./arenaCtlQueue.ts";
@@ -28,13 +27,15 @@ import {
     type ToWorkerMsg,
 } from "./arenaTypes.ts";
 import { type ArenaAugmentView, AugmentDraft } from "./augments.ts";
+import { createSignalTransport } from "./signal/createSignalTransport.ts";
+import type { SignalData, SignalMsg, SignalTransport } from "./signal/signalTransport.ts";
 
 /**
  * Peer to peer arena session.
  *
  * Topology: star. The host player runs the authoritative game (in a web worker) and every guest
  * opens a WebRTC connection to the host. Signaling (room codes + SDP / ICE exchange) goes through
- * the API server (/arena_signal), all the game traffic goes peer to peer.
+ * the signaling transport (signal/), all the game traffic goes peer to peer.
  *
  * Each peer connection has:
  * - one "ctl" data channel, JSON messages for the lobby (teams, kits, ready, round start)
@@ -74,55 +75,7 @@ function randomToken() {
     return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-type SignalMsg =
-    | { t: "room"; room: string; peerId: string }
-    | { t: "peer"; peerId: string }
-    | { t: "peerLeft"; peerId: string }
-    | { t: "hostLeft" }
-    | { t: "signal"; from: string; data: SignalData }
-    | { t: "error"; error: string };
-
-type SignalData =
-    | { kind: "sdp"; sdp: RTCSessionDescriptionInit }
-    | { kind: "ice"; candidate: RTCIceCandidateInit };
-
-class SignalClient {
-    ws: WebSocket;
-    onMsg: (msg: SignalMsg) => void = () => {};
-    onClose: () => void = () => {};
-
-    constructor(onOpen: () => void) {
-        const url = `w${window.location.protocol === "https:" ? "ss" : "s"}://${api.resolveRoomHost()}/arena_signal`;
-        this.ws = new WebSocket(url);
-        this.ws.onopen = onOpen;
-        this.ws.onmessage = (e) => {
-            try {
-                this.onMsg(JSON.parse(e.data));
-            } catch (err) {
-                console.error("Invalid arena signal msg", err);
-            }
-        };
-        this.ws.onclose = () => this.onClose();
-        this.ws.onerror = () => this.ws.close();
-    }
-
-    send(msg: object) {
-        if (this.ws.readyState === WebSocket.OPEN) {
-            this.ws.send(JSON.stringify(msg));
-        }
-    }
-
-    signal(to: string, data: SignalData) {
-        this.send({ t: "signal", to, data });
-    }
-
-    close() {
-        this.onClose = () => {};
-        this.ws.close();
-    }
-}
-
-function wirePeerSignaling(pc: RTCPeerConnection, signal: SignalClient, remoteId: string) {
+function wirePeerSignaling(pc: RTCPeerConnection, signal: SignalTransport, remoteId: string) {
     pc.onicecandidate = (e) => {
         if (e.candidate) {
             signal.signal(remoteId, { kind: "ice", candidate: e.candidate.toJSON() });
@@ -138,7 +91,7 @@ const signalQueues = new WeakMap<RTCPeerConnection, Promise<void>>();
  */
 function handleSignalData(
     pc: RTCPeerConnection,
-    signal: SignalClient,
+    signal: SignalTransport,
     remoteId: string,
     data: SignalData,
 ) {
@@ -151,7 +104,7 @@ function handleSignalData(
 
 async function applySignalData(
     pc: RTCPeerConnection,
-    signal: SignalClient,
+    signal: SignalTransport,
     remoteId: string,
     data: SignalData,
 ) {
@@ -232,7 +185,7 @@ interface HostPeer {
 
 export class ArenaHostSession extends ArenaSession {
     readonly isHost = true;
-    private signal: SignalClient;
+    private signal: SignalTransport;
     private peers = new Map<string, HostPeer>();
     private worker: Worker;
 
@@ -279,7 +232,7 @@ export class ArenaHostSession extends ArenaSession {
         };
 
         events.onStatus("Creating room...");
-        this.signal = new SignalClient(() => this.signal.send({ t: "host" }));
+        this.signal = createSignalTransport(() => this.signal.send({ t: "host" }));
         this.signal.onMsg = (msg) => this.onSignalMsg(msg);
         this.signal.onClose = () => {
             if (!this.state.room) {
@@ -954,7 +907,7 @@ export class ArenaHostSession extends ArenaSession {
 
 export class ArenaGuestSession extends ArenaSession {
     readonly isHost = false;
-    private signal: SignalClient;
+    private signal: SignalTransport;
     private pc: RTCPeerConnection;
     private ctl: RTCDataChannel | null = null;
     private connected = false;
@@ -1002,7 +955,7 @@ export class ArenaGuestSession extends ArenaSession {
         };
 
         events.onStatus("Connecting to room...");
-        this.signal = new SignalClient(() => this.signal.send({ t: "join", room: this.state.room }));
+        this.signal = createSignalTransport(() => this.signal.send({ t: "join", room: this.state.room }));
         wirePeerSignaling(this.pc, this.signal, "host");
         this.signal.onMsg = (msg) => this.onSignalMsg(msg);
         this.signal.onClose = () => {
