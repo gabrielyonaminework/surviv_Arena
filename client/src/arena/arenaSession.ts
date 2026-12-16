@@ -28,6 +28,7 @@ import {
     type ToWorkerMsg,
 } from "./arenaTypes.ts";
 import { type ArenaAugmentView, AugmentDraft } from "./augments.ts";
+import { arenaVersion, inviteAuth, newInviteSecret, versionWarning } from "./signal/arenaInvite.ts";
 import { createSignalTransport } from "./signal/createSignalTransport.ts";
 import type { SignalData, SignalMsg, SignalTransport, SignalTransportKind } from "./signal/signalTransport.ts";
 
@@ -170,6 +171,8 @@ export abstract class ArenaSession {
     }
     /** takes one of the augments offered between the rounds */
     abstract pickAugment(id: string): void;
+    /** the secret of the invite link, only the host makes one (it is on the link, never on a server) */
+    inviteSecret?: string;
     abstract close(reason?: string): void;
     /** how this session finds the other peers, shown on the lobby */
     abstract get signalKind(): SignalTransportKind;
@@ -242,7 +245,10 @@ export class ArenaHostSession extends ArenaSession {
         };
 
         events.onStatus("Creating room...");
-        this.signal = createSignalTransport(() => this.signal.send({ t: "host" }));
+        // the secret stays on this computer and in the invite link, the server only gets its hash
+        this.inviteSecret = newInviteSecret();
+        const auth = inviteAuth(this.inviteSecret);
+        this.signal = createSignalTransport(() => this.signal.send({ t: "host", auth }));
         this.signal.onMsg = (msg) => this.onSignalMsg(msg);
         this.signal.onClose = () => {
             if (!this.state.room) {
@@ -364,6 +370,9 @@ export class ArenaHostSession extends ArenaSession {
             case "hello": {
                 if (player || this.spectatorIndex(peer.id) !== -1) return;
                 const name = String(msg.name).slice(0, 16) || "Player";
+                const warning = versionWarning(arenaVersion(), msg.version ?? "older", name);
+                if (warning) this.events.onStatus(warning);
+                this.sendCtl(peer, { t: "version", version: arenaVersion() });
                 this.peerKits.set(peer.id, msg.kit);
                 if (this.state.players.length < arenaModeCapacity(this.state.mode)) {
                     this.state.players.push({
@@ -947,6 +956,8 @@ export class ArenaGuestSession extends ArenaSession {
         room: string,
         private name: string,
         private kit: string,
+        /** the secret of the invite link, what the host asked the signaling server to check */
+        private secret?: string,
     ) {
         super(events);
         this.state.room = room.toUpperCase();
@@ -979,7 +990,12 @@ export class ArenaGuestSession extends ArenaSession {
 
         events.onStatus("Connecting to room...");
         this.signal = createSignalTransport(
-            () => this.signal.send({ t: "join", room: this.state.room }),
+            () =>
+                this.signal.send({
+                    t: "join",
+                    room: this.state.room,
+                    auth: this.secret ? inviteAuth(this.secret) : undefined,
+                }),
             this.state.room,
         );
         wirePeerSignaling(this.pc, this.signal, "host");
@@ -1007,6 +1023,8 @@ export class ArenaGuestSession extends ArenaSession {
                         ? "Room not found"
                         : msg.error === "room_full"
                         ? "Room is full"
+                        : msg.error === "invalid_secret"
+                        ? "This invite is incomplete or wrong: ask the host for the whole link"
                         : `Error: ${msg.error}`,
                 );
                 break;
@@ -1017,7 +1035,7 @@ export class ArenaGuestSession extends ArenaSession {
         this.ctl = channel;
         channel.onopen = () => {
             this.ctlOpened = true;
-            this.sendCtl({ t: "hello", name: this.name, kit: this.kit });
+            this.sendCtl({ t: "hello", name: this.name, kit: this.kit, version: arenaVersion() });
             // the host adds this guest on hello, so what was asked for meanwhile goes after it
             for (const msg of this.ctlQueue.drain()) this.sendCtl(msg);
             this.events.onStatus("");
@@ -1060,6 +1078,11 @@ export class ArenaGuestSession extends ArenaSession {
                 };
                 this.events.onAugments();
                 break;
+            case "version": {
+                const warning = versionWarning(arenaVersion(), msg.version, "The host");
+                if (warning) this.events.onStatus(warning);
+                break;
+            }
             case "kick":
                 this.close(msg.reason);
                 break;

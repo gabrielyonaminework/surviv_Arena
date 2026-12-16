@@ -36,16 +36,16 @@ class Client {
         return { res, client: new Client(res.webSocket) };
     }
 
-    static async host() {
+    static async host(auth?: string) {
         const { client } = await Client.open("/signal");
-        client!.send({ t: "host" });
+        client!.send({ t: "host", auth });
         const room = await client!.next();
         return { host: client!, code: room.room as string, room };
     }
 
-    static async guest(code: string) {
+    static async guest(code: string, auth?: string) {
         const { client } = await Client.open(`/signal?room=${code}`);
-        client!.send({ t: "join", room: code });
+        client!.send({ t: "join", room: code, auth });
         return client!;
     }
 
@@ -214,6 +214,39 @@ describe("rooms", () => {
         guest.send({ t: "host" });
         expect(await host.drain()).toEqual([{ t: "peer", peerId: "p1" }]);
         expect(await guest.drain()).toEqual([]);
+    });
+});
+
+describe("invite secret", () => {
+    const AUTH = "a".repeat(64);
+
+    test("a guest with the right secret joins", async () => {
+        const { host, code } = await Client.host(AUTH);
+        const guest = await Client.guest(code, AUTH);
+        expect((await guest.next()).peerId).toBe("p1");
+        expect(await host.next()).toEqual({ t: "peer", peerId: "p1" });
+    });
+
+    test("a guest with no secret, or another one, is refused and the host is not told", async () => {
+        const { host, code } = await Client.host(AUTH);
+        for (const auth of [undefined, "b".repeat(64), "a".repeat(63) + "b"]) {
+            const guest = await Client.guest(code, auth);
+            expect(await guest.next()).toEqual({ t: "error", error: "invalid_secret" });
+            expect((await guest.waitClosed()).code).toBe(1000);
+        }
+        expect(await host.drain()).toEqual([]);
+    });
+
+    test("the secret only has to be right once the host asked for one", async () => {
+        const { code } = await Client.host();
+        const guest = await Client.guest(code, AUTH);
+        expect((await guest.next()).peerId).toBe("p1");
+    });
+
+    test("a secret that is not a sha-256 in hex is an invalid message", async () => {
+        const { client } = await Client.open("/signal");
+        client!.send({ t: "host", auth: "secret" });
+        expect(await client!.next()).toEqual({ t: "error", error: "invalid_msg" });
     });
 });
 

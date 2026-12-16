@@ -266,7 +266,10 @@ If you've done everything correctly, you should be able to access the server at 
 ### Hosting the arena at home (optional)
 
 Friends can join an arena room hosted on your home connection through `http://<your public ip>:3000`
-(the port served by `Caddyfile`, forwarded on your router). Two optional settings in
+(the port served by `Caddyfile`, forwarded on your router). The invite link is `http://<your public ip>:3000/?arena=<ROOMCODE>#s=<SECRET>`:
+the room code has 8 characters, and the secret after the `#` is made in the host's browser and never sent to a
+server (the signaling only gets a hash of it), so a guest who knows only the room code is refused. Copy the whole
+link from the lobby. Two optional settings in
 `survev-config.hjson` take away the two chores of a home connection. Both are off by default.
 
 **The public IP changes.** The arena invite link uses `arenaPublicUrl`. Instead of editing it by hand and

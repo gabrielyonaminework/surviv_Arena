@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import type { UpgradeWebSocket, WSContext } from "hono/ws";
+import { randomInt, timingSafeEqual } from "node:crypto";
 import { getHonoIp } from "./api/apiHelpers.ts";
 import { Config } from "./config.ts";
 import { ServerLogger } from "./utils/logger.ts";
@@ -14,8 +15,8 @@ import { HTTPRateLimit, WebSocketRateLimit } from "./utils/rateLimit.ts";
  *
  * Protocol (JSON text messages):
  *  client -> server
- *    { t: "host" }                       create a room, you are the host
- *    { t: "join", room: string }         join a room as a guest
+ *    { t: "host", auth? }                create a room, you are the host. `auth`: hash of the secret of the invite
+ *    { t: "join", room: string, auth? }  join a room as a guest, `auth` must equal the one of the host
  *    { t: "signal", to: string, data }   relay data to another peer of the room
  *  server -> client
  *    { t: "room", room, peerId }         room created / joined, peerId is your id
@@ -33,7 +34,10 @@ const MAX_SPECTATORS_PER_ROOM = 4;
 /** the host decides who plays and who watches, this is only a hard cap per room */
 const MAX_PEERS_PER_ROOM = MAX_PLAYERS_PER_ROOM + MAX_SPECTATORS_PER_ROOM;
 const ROOM_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const ROOM_CODE_LEN = 5;
+/** 8 of 32 characters, 40 bits. The secret in the invite link (`auth`) is what keeps a guessed code out */
+const ROOM_CODE_LEN = 8;
+/** what the client sends instead of the secret of the invite: its sha-256, in hex */
+const AUTH_RE = /^[0-9a-f]{64}$/;
 const MAX_MSG_LEN = 16 * 1024;
 
 interface SignalSocketData {
@@ -50,12 +54,20 @@ interface ArenaRoom {
     host: SignalSocket;
     peers: Map<string, SignalSocket>;
     nextPeerId: number;
+    /** hash of the secret of the invite, a guest must send the same one (none: anybody with the code joins) */
+    auth?: string;
 }
 
 type ClientMsg =
-    | { t: "host" }
-    | { t: "join"; room: string }
+    | { t: "host"; auth?: string }
+    | { t: "join"; room: string; auth?: string }
     | { t: "signal"; to: string; data: unknown };
+
+/** the `auth` of a guest against the one of the room, in constant time */
+function sameAuth(expected: string, given: unknown): boolean {
+    if (typeof given !== "string" || given.length !== expected.length) return false;
+    return timingSafeEqual(Buffer.from(expected), Buffer.from(given));
+}
 
 export class ArenaSignalServer {
     logger = new ServerLogger("ArenaSignal");
@@ -113,7 +125,7 @@ export class ArenaSignalServer {
         for (let attempt = 0; attempt < 100; attempt++) {
             let code = "";
             for (let i = 0; i < ROOM_CODE_LEN; i++) {
-                code += ROOM_CODE_CHARS[Math.floor(Math.random() * ROOM_CODE_CHARS.length)];
+                code += ROOM_CODE_CHARS[randomInt(ROOM_CODE_CHARS.length)];
             }
             if (!this.rooms.has(code)) return code;
         }
@@ -139,11 +151,16 @@ export class ArenaSignalServer {
         switch (msg?.t) {
             case "host": {
                 if (data.room) return;
+                if (msg.auth !== undefined && !(typeof msg.auth === "string" && AUTH_RE.test(msg.auth))) {
+                    this.send(ws, { t: "error", error: "invalid_msg" });
+                    return;
+                }
                 const room: ArenaRoom = {
                     code: this.genRoomCode(),
                     host: ws,
                     peers: new Map(),
                     nextPeerId: 1,
+                    auth: msg.auth,
                 };
                 this.rooms.set(room.code, room);
                 data.room = room;
@@ -158,6 +175,10 @@ export class ArenaSignalServer {
                 const room = this.rooms.get(code);
                 if (!room) {
                     this.send(ws, { t: "error", error: "room_not_found" });
+                    return;
+                }
+                if (room.auth && !sameAuth(room.auth, msg.auth)) {
+                    this.send(ws, { t: "error", error: "invalid_secret" });
                     return;
                 }
                 if (room.peers.size + 1 >= MAX_PEERS_PER_ROOM) {
