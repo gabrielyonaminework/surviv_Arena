@@ -234,6 +234,9 @@ importers:
       '@taufik-nurrohman/color-picker':
         specifier: 1.4.2
         version: 1.4.2
+      '@trystero-p2p/ws-relay':
+        specifier: ^0.27.0
+        version: 0.27.0(ws@8.23.1)
       bootstrap:
         specifier: ^4.6.2
         version: 4.6.2(jquery@3.8.0)(popper.js@1.16.1)
@@ -252,6 +255,9 @@ importers:
       slugify:
         specifier: ^1.6.9
         version: 1.6.9
+      trystero:
+        specifier: ^0.27.0
+        version: 0.27.0
     devDependencies:
       '@tweakpane/core':
         specifier: ^2.0.5
@@ -1249,6 +1255,9 @@ packages:
       '@emnapi/core': ^1.7.1 || 2.0.0-beta.2
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2
 
+  '@noble/secp256k1@3.3.0':
+    resolution: {integrity: sha512-CK4x4wbZ69I1EoRMb4gtKlRXUwcRliCyuXfdwv93zcj8a9Ghn0JO+Ro8DB8GF+b4wh8wQE7rD6/BMqSxg15VWQ==}
+
   '@oslojs/asn1@1.0.0':
     resolution: {integrity: sha512-zw/wn0sj0j0QKbIXfIlnEcTviaCzYOY3V5rAyjR6YtOByFtJiT574+8p9Wlach0lZH9fddD4yb9laEAIl4vXQA==}
     deprecated: Package no longer supported. Contact Support at https://www.npmjs.com/support for more info.
@@ -1943,6 +1952,23 @@ packages:
 
   '@taufik-nurrohman/color-picker@1.4.2':
     resolution: {integrity: sha512-eOallA276njR5PNVD6ivLFkkPmFBqKDfW31f+DBGmsZTVHDazUB+KlW5a/ImrJdSwR2snKAA4P/SEn3/gZiV1Q==}
+
+  '@trystero-p2p/core@0.27.0':
+    resolution: {integrity: sha512-8e85VEYLMOUSwBZDr9D+StbMrRYQRWn1egWvgdqHG1OwO//eZEwG9CvslY60D+Yqnq8XhkDobuIdXdBjNu/gnA==}
+    engines: {node: '>=22'}
+
+  '@trystero-p2p/nostr@0.27.0':
+    resolution: {integrity: sha512-ZkuF64wCwtibGVnKzhrJXsq7DbrT/yNbaeUT9/hUcVZ1SiDAbjSQ5KzJh1lNgnUTKvSG00dqO4hNPbf4KuLuAw==}
+    engines: {node: '>=22'}
+
+  '@trystero-p2p/ws-relay@0.27.0':
+    resolution: {integrity: sha512-mUj8kkQE9xLB4wQWx4h8MMTFKR5/llLqWzU51Wun9Bp+hLN4ethe31lDLgN6foJW8maMzAX/5dWXpaefSVOPHQ==}
+    engines: {node: '>=22'}
+    peerDependencies:
+      ws: ^8.0.0
+    peerDependenciesMeta:
+      ws:
+        optional: true
 
   '@tweakpane/core@2.0.5':
     resolution: {integrity: sha512-punBgD5rKCF5vcNo6BsSOXiDR/NSs9VM7SG65QSLJIxfRaGgj54ree9zQW6bO3pNFf3AogiGgaNODUVQRk9YqQ==}
@@ -3008,6 +3034,10 @@ packages:
     resolution: {integrity: sha512-L0Orpi8qGpRG//Nd+H90vFB+3iHnue1zSSGmNOOCh1GLJ7rUKVwV2HvijphGQS2UmhUZewS9VgvxYIdgr+fG1A==}
     hasBin: true
 
+  trystero@0.27.0:
+    resolution: {integrity: sha512-2oUTc/G7K8/l5DOXA6pajFBMXKPuy7WcU1So1S+NVFvzL5xy7DlbIVSBQkIkV7ALL9uBEuFuCuacvKuUWxNdlw==}
+    engines: {node: '>=22'}
+
   ts-mixer@6.0.4:
     resolution: {integrity: sha512-ufKpbmrugz5Aou4wcr5Wc1UUFWOLhq+Fm6qa6P0w0K5Qw2yhaUoiWszhCVuNQyNwrlGiscHOmqYoAox1PtvgjA==}
 
@@ -3784,6 +3814,8 @@ snapshots:
       '@tybys/wasm-util': 0.10.5
     optional: true
 
+  '@noble/secp256k1@3.3.0': {}
+
   '@oslojs/asn1@1.0.0':
     dependencies:
       '@oslojs/binary': 1.0.0
@@ -4270,6 +4302,19 @@ snapshots:
   '@taufik-nurrohman/color-picker@1.4.2':
     dependencies:
       opencollective-postinstall: 2.0.3
+
+  '@trystero-p2p/core@0.27.0': {}
+
+  '@trystero-p2p/nostr@0.27.0':
+    dependencies:
+      '@noble/secp256k1': 3.3.0
+      '@trystero-p2p/core': 0.27.0
+
+  '@trystero-p2p/ws-relay@0.27.0(ws@8.23.1)':
+    dependencies:
+      '@trystero-p2p/core': 0.27.0
+    optionalDependencies:
+      ws: 8.23.1
 
   '@tweakpane/core@2.0.5': {}
 
@@ -5406,6 +5451,10 @@ snapshots:
   tr46@0.0.3: {}
 
   tree-kill@1.2.2: {}
+
+  trystero@0.27.0:
+    dependencies:
+      '@trystero-p2p/nostr': 0.27.0
 
   ts-mixer@6.0.4: {}
 

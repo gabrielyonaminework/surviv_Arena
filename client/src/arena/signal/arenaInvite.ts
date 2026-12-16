@@ -11,6 +11,15 @@ import { sha256Hex } from "./sha256.ts";
 
 export const INVITE_SECRET_KEY = "s";
 
+/** the alphabet of the room codes, without 0 O 1 I, 32 characters so a random byte maps to one with no bias */
+const ROOM_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+/** A room code of 8 characters from the crypto generator, for the transports that have no server to make it. */
+export function newRoomCode(): string {
+    const bytes = crypto.getRandomValues(new Uint8Array(8));
+    return Array.from(bytes, (b) => ROOM_CODE_CHARS[b % ROOM_CODE_CHARS.length]).join("");
+}
+
 /** 16 random bytes from the crypto generator, as 22 URL safe characters */
 export function newInviteSecret(): string {
     const bytes = crypto.getRandomValues(new Uint8Array(16));
