@@ -11,7 +11,7 @@ import {
 } from "./arenaBots.ts";
 import { arenaMapLabel, ArenaMaps } from "./arenaMaps.ts";
 import { formatNet, NetPathLabels } from "./arenaNetStats.ts";
-import { getArenaRules, lobbyRules, modeHasAugments } from "./arenaRules.ts";
+import { getArenaRules, intermissionSeconds, lobbyRules, modeHasAugments } from "./arenaRules.ts";
 import { ArenaGuestSession, ArenaHostSession, type ArenaSession } from "./arenaSession.ts";
 import {
     ARENA_MAX_SPECTATORS,
@@ -101,11 +101,22 @@ const CSS = `
 #arena-root .arena-kitbar .arena-btn.small { font-size: 13px; padding: 4px 10px; opacity: 0.85; }
 #arena-root .arena-kitlist { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; background: rgba(0,0,0,0.7); border-radius: 5px; padding: 6px; }
 #arena-root .arena-kitlist .arena-btn.small { opacity: 1; text-align: left; }
+#arena-root .arena-augs.mates { color: #9fd3ff; }
+#arena-root .arena-augs.mates.hud { top: 128px; white-space: normal; max-width: 90vw; text-align: center; }
 #arena-root .arena-augpick { background: rgba(0,0,0,0.78); border-radius: 6px; padding: 12px 16px; text-align: center; pointer-events: auto; margin: 10px 0; }
 #arena-root .arena-augpick.float { position: absolute; top: 20%; left: 50%; transform: translateX(-50%); width: min(620px, 94vw); box-sizing: border-box; }
 #arena-root .arena-augpick h3 { margin: 0 0 8px; font-size: 20px; color: #ffd54a; }
 #arena-root .arena-augcards { display: flex; gap: 8px; }
+#arena-root .arena-augstrip { position: absolute; bottom: 150px; left: 50%; transform: translateX(-50%); width: min(520px, 92vw); box-sizing: border-box; background: rgba(0,0,0,0.6); border: 1px solid #ffd54a; border-radius: 6px; padding: 6px 8px; text-align: center; pointer-events: auto; }
+#arena-root .arena-augstrip h3 { margin: 0 0 4px; font-size: 14px; color: #ffd54a; font-weight: bold; }
+#arena-root .arena-augstrip .arena-augcard { padding: 4px 4px; }
+#arena-root .arena-augstrip .arena-augcard .aug-name { font-size: 14px; }
+#arena-root .arena-augstrip .arena-augcard .aug-desc { font-size: 11px; line-height: 1.2; }
+#arena-root .arena-augstrip .arena-augcard .aug-kind, #arena-root .arena-augstrip .arena-augcard .aug-have { display: none; }
 #arena-root .arena-augcard { flex: 1 1 0; min-width: 0; box-sizing: border-box; cursor: pointer; border: 2px solid #555; border-radius: 6px; background: rgba(255,255,255,0.08); color: #fff; padding: 8px 6px; font-family: inherit; }
+#arena-root .arena-augcard.chaos { border-color: #b3201f; background: rgba(179,32,31,0.18); }
+#arena-root .arena-augcard.chaos .aug-kind { color: #ff7a6d; font-weight: bold; letter-spacing: 1px; }
+#arena-root .arena-augstrip .arena-augcard.chaos .aug-kind { display: block; font-size: 10px; }
 #arena-root .arena-augcard:hover { border-color: #ffd54a; background: rgba(255,255,255,0.15); }
 #arena-root .arena-augcard .aug-name { font-size: 17px; font-weight: bold; }
 #arena-root .arena-augcard .aug-kind { color: #aaa; font-size: 12px; text-transform: uppercase; }
@@ -525,7 +536,7 @@ export class ArenaUi {
     render(force = false) {
         const inGame = this.app.isInGame();
         const s = this.session;
-        const interval = s ? lobbyRules(s.state).intermission ?? ARENA_ROUND_INTERVAL : ARENA_ROUND_INTERVAL;
+        const interval = s ? intermissionSeconds(lobbyRules(s.state), s.state.round) : ARENA_ROUND_INTERVAL;
         const countdown = this.intermissionStart
             ? Math.max(0, Math.ceil(interval - (performance.now() - this.intermissionStart) / 1000))
             : 0;
@@ -544,6 +555,7 @@ export class ArenaUi {
             s?.youId,
             s?.scoreboard,
             s?.augments,
+            s ? this.augmentSecondsLeft(s) : undefined,
             // the public url arrives with site_info, which may load after the room is created
             this.inviteLink(),
         ]);
@@ -833,6 +845,10 @@ export class ArenaUi {
             body = s.isSpectator
                 ? `<div class="arena-status">Joining the round as a spectator…</div>`
                 : `<div class="arena-status">Round in progress, wait for the next one…</div>`;
+        } else if (state.phase === "intermission" && state.round === 0) {
+            // the window to choose the first augment, before the match
+            title = "CHOOSE YOUR AUGMENT";
+            body = `<div class="arena-status">The match starts in ${countdown}s</div>`;
         } else if (state.phase === "intermission") {
             title = `ROUND ${state.round} OVER`;
             body = `<div class="arena-status">${this.roundResultText(state)} · next round in ${countdown}s</div>`;
@@ -926,32 +942,70 @@ export class ArenaUi {
      * The augments of this player only: the choice between the rounds (1 of 3 cards) and the list
      * of what it has. Both come from `session.augments`, which the host fills for this player alone.
      */
+    /** what the squad picked, in the modes where the team sees it (the story): the host sends it to the players of the team only */
+    private renderMates(s: ArenaSession, float: boolean) {
+        const mates = s.augments.mates;
+        if (!mates) return "";
+        const lines = Object.entries(mates).flatMap(([id, picks]) => {
+            if (picks.length === 0) return [];
+            const name = s.state.players.find((p) => p.id === id)?.name ?? id;
+            const counts = new Map<string, number>();
+            for (const pick of picks) counts.set(pick, (counts.get(pick) ?? 0) + 1);
+            const names = [...counts].map(([aug, n]) => `${esc(getAugment(aug)?.name ?? aug)}${n > 1 ? ` x${n}` : ""}`);
+            return [`${esc(name)}: ${names.join(", ")}`];
+        });
+        if (lines.length === 0) return "";
+        return `<div class="arena-augs mates ${float ? "hud" : ""}">Squad · ${lines.join(" | ")}</div>`;
+    }
+
+    /** seconds left of the choice in the middle of a round (it counts from when the host sent it), undefined: no limit */
+    private augmentSecondsLeft(s: ArenaSession) {
+        const { seconds, offer } = s.augments;
+        if (seconds === undefined || !offer) return undefined;
+        return Math.max(0, Math.ceil(seconds - (performance.now() - s.augmentsAt) / 1000));
+    }
+
     private renderAugments(s: ArenaSession, countdown: number, float: boolean) {
         if (!lobbyRules(s.state).augments || !s.you) return "";
-        const { picked, offer } = s.augments;
+        const { picked, offer, queued } = s.augments;
 
         const counts = new Map<string, number>();
         for (const id of picked) counts.set(id, (counts.get(id) ?? 0) + 1);
-        const list = counts.size > 0
+        const own = counts.size > 0
             ? `<div class="arena-augs ${float ? "hud" : ""}">Augments: ${
                 [...counts].map(([id, n]) => `${esc(getAugment(id)?.name ?? id)}${n > 1 ? ` x${n}` : ""}`).join(" · ")
             }</div>`
             : "";
 
-        if (s.state.phase !== "intermission" || !offer) return list;
+        const list = own + this.renderMates(s, float);
+
+        const phase = s.state.phase;
+        if ((phase !== "intermission" && phase !== "playing") || !offer) return list;
         const cards = offer.map((id) => {
             const def = getAugment(id);
             if (!def) return "";
             const have = counts.get(id) ?? 0;
-            return `<button class="arena-augcard" data-act="pick-augment" data-arg="${esc(id)}">
-                <div class="aug-kind">${def.kind}</div>
+            return `<button class="arena-augcard ${def.chaos ? "chaos" : ""}" data-act="pick-augment" data-arg="${
+                esc(id)
+            }">
+                <div class="aug-kind">${def.chaos ? "CAOS" : def.kind}</div>
                 <div class="aug-name">${esc(def.name)}</div>
                 <div class="aug-desc">${esc(def.desc)}</div>
                 ${have > 0 ? `<div class="aug-have">You have ${have} / ${def.max}</div>` : ""}
             </button>`;
         }).join("");
+        if (phase === "playing") {
+            // in the middle of a round: a small strip, the game does not stop. The choice is taken at random
+            // when the time runs out, or stays until it is made when the mode has no limit
+            const left = this.augmentSecondsLeft(s);
+            const more = queued ? ` · ${queued} more waiting` : "";
+            return `<div class="arena-augstrip" role="group" aria-label="Augment ready">
+                <h3>Augment ready${left !== undefined ? ` · ${left}s` : ""}${more}</h3>
+                <div class="arena-augcards">${cards}</div>
+            </div>${list}`;
+        }
         return `<div class="arena-augpick ${float ? "float" : ""}">
-            <h3>Choose an augment · ${countdown}s</h3>
+            <h3>Choose an augment · ${countdown}s${queued ? ` · ${queued} more after this` : ""}</h3>
             <div class="arena-augcards">${cards}</div>
         </div>${list}`;
     }
@@ -985,7 +1039,10 @@ export class ArenaUi {
         countdown: number,
         board: ArenaScoreboard | undefined,
     ) {
-        if (isStoryMode(state.mode)) return this.renderStoryHud(state);
+        if (isStoryMode(state.mode)) {
+            return this.renderStoryHud(state)
+                + (this.session ? this.renderAugments(this.session, countdown, true) : "");
+        }
         const rules = getArenaRules(state.mode);
         const score = (team: ArenaTeam) => {
             const levels = rules.levels;

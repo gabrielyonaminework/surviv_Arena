@@ -312,8 +312,82 @@ aceita augments não mostra a caixa (`modeHasAugments`). O que cada modo faz com
 `loadout` do modo seguido de `applyAugments` e o intervalo de escolha). Sem a opção, ou num modo sem
 suporte, as regras são as do modo como sempre foram.
 
-Hoje aceitam a opção o 1v1, o 2v2, o 3v3 e o 1v1v1, com **1 escolha entre as rodadas**, 15 s para
-escolher (os demais modos e o perfil CAOS entram nos próximos PRs do M3b). Decisões em
+Cada modo diz **quando e quantas** escolhas o jogador tem (`ArenaAugmentRules.triggers`) e o que fica de
+fora do catálogo nele. Valores iniciais, a afinar no playtest:
+
+| Modo | Quando (perfil Normal) | Máx. | Fica de fora ou limitado |
+|---|---|---|---|
+| 1v1, 2v2, 3v3, 1v1v1 | 1 escolha em cada intervalo entre rodadas (15 s) | 4 | nada |
+| Deathmatch | 1 antes da partida (janela de 15 s) e 1 a cada 5 abates do jogador (o 5º e o 10º) | 3 | Grenadier, Supply Cache e Adrenaline Rush com teto 2 (voltam a cada renascimento) |
+| Team Deathmatch | 1 antes da partida e, a cada 4 abates do **time** (4º, 8º e 12º), 1 para cada jogador do time | 4 | os mesmos tetos |
+| Gungame | 1 antes da partida e 1 a cada 4 abates do jogador (o 4º e o 8º) | 3 | SMG, Rifle e Shotgun Training e Death Blast (a arma muda a cada abate), os mesmos tetos; entra o **Gun Training** (+6% de dano com qualquer arma) |
+
+- **Janela antes da partida** (gatilho `start`): a fase `intermission` com a rodada 0, "CHOOSE YOUR AUGMENT".
+  A partida começa quando todos escolheram ou em 15 s (quem não escolhe recebe um dos 3 ao acaso).
+- **Escolha no meio da partida** (`kills`, `deaths`): o jogo não pausa. Aparece uma faixa pequena em baixo
+  ("Augment ready · 20s") com os 3 cartões; passados 20 s sai um ao acaso. Até 2 escolhas ficam na fila, uma
+  terceira decide a mais antiga ao acaso. No overtime nada novo é oferecido e o que estava aberto é decidido.
+- **Como chega ao jogo:** o worker avisa cada abate (`augmentEvent`, só no anfitrião, nunca na rede); a
+  sessão conta (`AugmentDraft.event`), sorteia e manda ao dono a mensagem `augments`; a escolha volta ao
+  worker em `setAugments`, que dá só o augment novo (`grantAugment`) sem reaplicar os outros: o Second Wind
+  não recarrega e o fogo não apaga. Quem está morto recebe a lista no renascimento, pelo `loadout`.
+- **Catálogo por modo:** cada augment pode ter `needs`/`forbids` (capacidades do modo: `respawn`,
+  `noRespawn`, `levels`, `noLoot`, `pve`, `team`) e o modo tem `exclude` (não equilibrado, volta no Caos) e
+  `limits` (teto de níveis). `augmentPool` calcula o catálogo do modo; um teste percorre todos os modos.
+- **Bots** sorteiam ao acaso na hora, sem relógio, em todo gatilho.
+
+**História (co-op):** 1 escolha no começo da missão e 1 em cada checkpoint (máx. 3). Hoje os checkpoints são
+os passos da missão: chegar ao mercado e quebrar as 4 caixas (`StoryGame` avisa com `augmentEvent`
+`checkpoint`; com o M5 viram as salas seguras). **Sem relógio:** a faixa "Augment ready" fica até o jogador
+clicar, o jogo não para e há zumbis; como a história não tem janela antes da partida, a primeira escolha já
+vem dentro da missão. Cada jogador sorteia as suas 3 opções e escolhe a sua; o gatilho é do grupo. **Os
+colegas veem as escolhas uns dos outros** (`teamSees`: linha "Squad · nome: augment" no HUD; as opções
+continuam secretas), porque não há adversário humano a esconder. Fora do catálogo: Bloodlust (cada zumbi
+curaria 25), Blast Ward (nenhum zumbi explode ainda) e Adrenaline Rush (some em segundos); Fleet Foot e
+Regeneration com teto 2. **Efeitos contra zumbis:** o efeito de dano mora no `damage` de quem recebe, então
+cada `ZombiePlayer` entra no gancho (`hookAugmentTarget`) quando a sala tem augments: bônus de dano,
+Vampirism, Frostbite, fogo e Death Blast agora valem contra zumbi (a IA do zumbi respeita a lentidão). Medida
+com 60 zumbis vivos: cerca de 0,3 ms a mais por tick (1,3 para 1,6 ms; o tick tem 10 ms).
+
+Aceitam a opção o 1v1, o 2v2, o 3v3, o 1v1v1, o Deathmatch, o Team Deathmatch, o Gungame e a história.
+
+### Perfil CAOS
+
+Com a caixa em **CAOS** (vermelha) a sala usa o perfil `chaos`: mais escolhas, tetos maiores, o catálogo de
+caos e menos exclusões. O que muda por modo (valores iniciais, a afinar no playtest):
+
+| Modo | Escolhas no Caos | Máx. |
+|---|---|---|
+| 1v1, 2v2, 3v3, 1v1v1 | 1 antes da partida (janela de 15 s) e 2 em cada intervalo | 9 |
+| Deathmatch | 2 antes da partida, 1 a cada 3 abates (3º, 6º, 9º, 12º) e 1 a cada 4 mortes (até 2) | 8 |
+| Team Deathmatch | 2 antes, 1 a cada 3 abates do time para cada jogador do time, 1 a cada 4 mortes do jogador (até 2) | 8 |
+| Gungame | 2 antes e 1 a cada 3 abates (3º, 6º, 9º) | 5 |
+| História | 2 no começo e 2 em cada checkpoint | 6 |
+
+- **Mais augments por oferta de caos:** cada oferta traz pelo menos 1 cartão do catálogo de caos, se ainda
+  houver um que o jogador possa pegar (cartão em vermelho, "CAOS").
+- **Tetos maiores:** +1 nível em cada augment de atributo (`CHAOS_EXTRA_STACKS`), e os tetos dos modos com
+  renascimento (Grenadier, Supply Cache, Adrenaline Rush; Fleet Foot e Regeneration na história) caem.
+- **Exclusões que caem:** no Gungame voltam SMG, Rifle e Shotgun Training e Death Blast; na história volta o
+  Bloodlust (Blast Ward e Adrenaline Rush seguem fora, não têm o que fazer ali). O que **quebra** o modo
+  (`needs`/`forbids`) nunca volta.
+
+Os 7 augments de caos (`chaos: true` em `AugmentCatalog`; só aparecem no perfil CAOS, em qualquer modo que
+aceita augments; o adversário não vê qual é, só o que o jogo já mostra):
+
+| Augment | Efeito (por nível) | Limite |
+|---|---|---|
+| Glass Cannon | +30% de dano causado e +20% de dano recebido (tiros, golpes e explosões, não o gás) | 2 |
+| Executioner | +25% de dano em quem está com menos de 40 de vida | 2 |
+| Berserker | até +40% de dano quando a sua vida está em 0, sem bônus com a vida cheia | 2 |
+| Thorns | devolve 15% do dano de tiro ou golpe recebido a quem causou (não explosão nem gás; sem laço entre dois com Thorns; a arma do dano devolvido é vazia para não custar nível no Gungame) | 2 |
+| Reload Shield | 0,5 s de proteção ao começar a recarregar, no máximo 1 vez a cada 8 s (o escudo azul aparece para todos; nunca encurta a proteção que o jogador já tem) | 1 |
+| Bandoleer | ganha 1 granada de fragmentação a cada abate (até o que a mochila leva) | 2 |
+| Adrenal Surge | ao cair abaixo de 50 de vida por um golpe, 3 s de pressa, no máximo 1 vez a cada 12 s | 1 |
+
+Ficam para depois (peça nova ou mais cara): Wildfire, Phoenix e Dash (`docs/design/augments-modes.md`).
+
+Decisões em
 `docs/decisions/0008-augments.md` (o catálogo e as regras da v1) e `docs/decisions/0012-augments-option.md`
 (a opção da sala); o desenho completo em `docs/design/augments-modes.md`; o estudo dos efeitos que o
 motor já tem e das ideias que ficaram para depois, em `docs/design/augments-effects.md`.
@@ -350,6 +424,7 @@ nível, e o limite é o de níveis):
 | Adrenaline Rush | começa a rodada com 25 de adrenalina | 3 |
 | Quick Hands | recarrega 15% mais rápido | 3 |
 | Field Medic | usa itens de cura 25% mais rápido | 2 |
+| Gun Training | 6% mais dano com qualquer arma de fogo (só no Gungame, `needs: levels`) | 3 |
 | SMG Training | 10% mais dano com armas de 9mm, .45 e .50 | 3 |
 | Rifle Training | 10% mais dano com armas de 5.56, 7.62 e .308 | 3 |
 | Shotgun Training | 10% mais dano com armas de 12 gauge | 3 |

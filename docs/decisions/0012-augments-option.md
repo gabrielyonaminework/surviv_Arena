@@ -37,5 +37,16 @@ catálogo que se adapta ao modo e um perfil de caos. O desenho está em `docs/de
 - Um modo novo aceita augments declarando `augmentModes`; nada mais muda no lobby.
 - Quem tinha uma aba antiga com `aug1v1` aberta precisa recarregar (o id do modo não é salvo em lugar
   nenhum; só o kit vai para o `localStorage`).
-- Nesta fatia o perfil Caos ainda roda as regras do Normal; o que o diferencia chega com os augments
-  de caos (PR 4 do M3b).
+- Caos (D9 c, D12): mais escolhas por gatilho, gatilhos mais frequentes, `maxPicks` maior, +1 nível nos
+  augments de atributo, tetos de renascimento caem, as exclusões "moles" caem, cada oferta garante 1 cartão de
+  caos. Entram os 7 augments baratos: Glass Cannon, Executioner, Berserker, Thorns, Reload Shield,
+  Bandoleer e Adrenal Surge. Wildfire, Phoenix e Dash ficam para depois (peças novas no jogo base).
+- História (D6 a D8): escolha individual, o gatilho é do grupo; checkpoint = os passos da missão até o M5
+  ter salas seguras (D7); os colegas veem as escolhas uns dos outros, só na história (D8 b). Sem relógio,
+  o jogo não pausa. Bloodlust, Blast Ward e Adrenaline Rush ficam de fora; Fleet Foot e Regeneration com
+  teto 2. Os zumbis entram no gancho dos augments para os efeitos de dano valerem contra eles.
+- Valores desta fatia (afinar no playtest): Deathmatch, 1 antes e 1 a cada 5 abates (máx. 3); Team
+  Deathmatch, 1 antes e 1 a cada 4 abates do time para cada jogador do time (máx. 4); Gungame, 1 antes e 1
+  a cada 4 abates (máx. 3), sem os treinos por família e sem Death Blast, com o novo Gun Training; 15 s na
+  janela antes da partida, 20 s no meio dela, fila de no máximo 2 escolhas; tetos de 2 níveis em
+  Grenadier, Supply Cache e Adrenaline Rush nos modos com renascimento.

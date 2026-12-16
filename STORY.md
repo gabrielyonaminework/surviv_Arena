@@ -61,3 +61,6 @@ o que um zumbi não faz. Decisões do encaixe nas `ArenaRules`: `docs/decisions/
 - O lobby não oferece bots: eles não seguem os objetivos, e a extração espera todos os sobreviventes.
 - Só existe uma missão, e não há progresso salvo entre partidas.
 - Se o host sair, a partida acaba.
+- Com a opção **Augments** da sala (M3b, veja `ARENA.md`), cada sobrevivente escolhe 1 de 3 augments no
+  começo da missão e em cada passo (o mercado e as caixas); os colegas veem as escolhas uns dos outros e
+  os efeitos de dano valem contra os zumbis. Os passos da missão são os checkpoints até o M5 ter salas seguras.

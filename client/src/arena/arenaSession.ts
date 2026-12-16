@@ -5,7 +5,7 @@ import { ARENA_DEFAULT_BOT_LEVEL, ARENA_MAX_BOTS, type ArenaBotLevel, isArenaBot
 import { LocalConnection, RtcConnection } from "./arenaConnections.ts";
 import { ArenaCtlQueue } from "./arenaCtlQueue.ts";
 import { NET_SAMPLE_MS, NetSampler, registerNetStats, unregisterNetStats } from "./arenaNetStats.ts";
-import { getArenaRules, lobbyRules, modeHasAugments } from "./arenaRules.ts";
+import { getArenaRules, hasStartWindow, intermissionSeconds, lobbyRules, modeHasAugments } from "./arenaRules.ts";
 import {
     ARENA_MAX_SPECTATORS,
     ARENA_ROUND_INTERVAL,
@@ -27,7 +27,7 @@ import {
     isStoryMode,
     type ToWorkerMsg,
 } from "./arenaTypes.ts";
-import { type ArenaAugmentView, AugmentDraft, type AugmentRoomOption } from "./augments.ts";
+import { type ArenaAugmentView, AugmentDraft, type AugmentEvent, type AugmentRoomOption } from "./augments.ts";
 
 /**
  * Peer to peer arena session.
@@ -53,6 +53,8 @@ export interface ArenaSessionEvents {
 }
 
 const ICE_SERVERS_KEY = "survev_arena_ice_servers";
+/** ms between the checks for a choice of the augments that ran out of time */
+const AUGMENT_CHECK_MS = 500;
 
 function getIceServers(): RTCIceServer[] {
     try {
@@ -189,6 +191,14 @@ export abstract class ArenaSession {
     scoreboard: ArenaScoreboard | undefined;
     /** the augments and options of this player only, the host never sends anyone else's */
     augments: ArenaAugmentView = { picked: [] };
+    /** `performance.now()` when `augments` arrived, the seconds left of a choice count from it */
+    augmentsAt = 0;
+
+    protected setAugmentView(view: ArenaAugmentView) {
+        this.augments = view;
+        this.augmentsAt = performance.now();
+        this.events.onAugments();
+    }
 
     constructor(readonly events: ArenaSessionEvents) {}
 
@@ -249,6 +259,8 @@ export class ArenaHostSession extends ArenaSession {
     /** augments of every player, only the host has all of them */
     private draft = new AugmentDraft();
     private netTimer = 0;
+    /** takes at random the choices of the middle of a round whose time ran out */
+    private augmentTimer = 0;
     private perfSamples = 0;
     private perfTickSum = 0;
     private perfMaxTick = 0;
@@ -270,6 +282,7 @@ export class ArenaHostSession extends ArenaSession {
         this.state.net = {};
 
         this.netTimer = window.setInterval(() => this.sampleNet(), NET_SAMPLE_MS);
+        this.augmentTimer = window.setInterval(() => this.expireAugments(), AUGMENT_CHECK_MS);
         registerNetStats("host", () => ({
             hostTickAvgMs: this.perfSamples ? +(this.perfTickSum / this.perfSamples).toFixed(2) : null,
             hostTickMaxMs: +this.perfMaxTick.toFixed(2),
@@ -559,6 +572,9 @@ export class ArenaHostSession extends ArenaSession {
             case "roundOver":
                 this.onRoundOver(msg.round, msg.winner);
                 break;
+            case "augmentEvent":
+                this.onAugmentEvent(msg, msg.round);
+                break;
             case "story":
                 if (msg.round !== this.state.round || this.state.phase !== "playing") return;
                 this.state.story = msg.status;
@@ -718,9 +734,11 @@ export class ArenaHostSession extends ArenaSession {
         this.state.lastRoundWinner = undefined;
         // a new match starts from zero augments
         this.draft.reset();
+        this.draft.configure(this.rules.augments);
         this.syncAugments();
         this.state.story = undefined;
-        this.startRound();
+        // the augments may open a window to choose before the first round
+        if (!this.openStartWindow()) this.startRound();
     }
 
     backToLobby() {
@@ -759,6 +777,9 @@ export class ArenaHostSession extends ArenaSession {
         this.applyNextKits();
         // who did not choose in time gets one of its options
         this.draft.autoPick();
+        // a mode with no window before the match (the story) offers the first choice inside the round, with no clock
+        const start = this.rules.augments?.triggers.find((t) => t.on === "start");
+        if (round === 1 && start && !hasStartWindow(this.rules)) this.offerAugments(this.playerIds, start.picks);
         const roundPlayers: ArenaRoundPlayer[] = this.state.players.map((p) => ({
             id: p.id,
             joinToken: randomToken(),
@@ -835,10 +856,11 @@ export class ArenaHostSession extends ArenaSession {
 
         this.state.phase = "intermission";
         // each player gets its own 3 options, the others are not told
-        if (this.hasAugments) this.draft.offer(this.state.players.map((p) => p.id));
+        const between = this.rules.augments?.triggers.find((t) => t.on === "intermission");
+        if (between) this.offerAugments(this.playerIds, between.picks);
         this.syncAugments();
         this.broadcastLobby();
-        const seconds = this.rules.intermission ?? ARENA_ROUND_INTERVAL;
+        const seconds = intermissionSeconds(this.rules, this.state.round);
         this.roundTimeout = window.setTimeout(() => {
             if (this.state.phase === "intermission") this.startRound();
         }, seconds * 1000);
@@ -859,30 +881,116 @@ export class ArenaHostSession extends ArenaSession {
      */
     private syncAugments() {
         if (!this.hasAugments) return;
-        for (const player of this.state.players) {
-            const view = this.draft.view(player.id);
-            if (player.id === this.youId) {
-                this.augments = view;
-                this.events.onAugments();
-                continue;
-            }
-            const peer = this.peers.get(player.id);
-            if (peer) this.sendCtl(peer, { t: "augments", view });
-        }
+        for (const player of this.state.players) this.sendAugmentView(player.id);
     }
 
-    /** a player takes one of its options, in the intermission only */
-    private takeAugment(playerId: string, augmentId: string) {
-        if (!this.hasAugments || this.state.phase !== "intermission") return;
-        if (!this.draft.pick(playerId, augmentId)) return;
-        const view = this.draft.view(playerId);
+    /** the view of one player, to that player only (a bot has none: nobody is behind it) */
+    private sendAugmentView(playerId: string) {
+        const view = this.viewOf(playerId);
         if (playerId === this.youId) {
-            this.augments = view;
-            this.events.onAugments();
+            this.setAugmentView(view);
             return;
         }
         const peer = this.peers.get(playerId);
         if (peer) this.sendCtl(peer, { t: "augments", view });
+    }
+
+    /**
+     * What the player may know: its own view and, where the team sees it (`teamSees`, the story), what the
+     * others of its team picked. Never the options of anybody else, and nobody of another team.
+     */
+    private viewOf(playerId: string): ArenaAugmentView {
+        const view = this.draft.view(playerId);
+        if (!this.rules.augments?.teamSees) return view;
+        const team = this.state.players.find((p) => p.id === playerId)?.team;
+        const mates: Record<string, string[]> = {};
+        for (const p of this.state.players) {
+            if (p.id !== playerId && p.team === team) mates[p.id] = this.draft.pickedBy(p.id);
+        }
+        return { ...view, mates };
+    }
+
+    private get playerIds() {
+        return this.state.players.map((p) => p.id);
+    }
+
+    /** gives the choices of a trigger to these players. A bot is nobody's to ask: it takes one at random now */
+    private offerAugments(ids: readonly string[], picks: number, seconds?: number) {
+        this.draft.offer(ids, picks, seconds);
+        for (const id of ids) {
+            if (this.state.players.find((p) => p.id === id)?.bot) this.draft.autoPickPlayer(id);
+        }
+    }
+
+    /**
+     * What changed in the augments of these players in the middle of a round: each one gets its own view
+     * and the game gets its list of picks, which gives the new ones on the spot.
+     */
+    private afterAugmentChange(ids: readonly string[]) {
+        // where the team sees the picks of each other, a pick changes the view of everybody
+        for (const id of this.rules.augments?.teamSees ? this.playerIds : ids) this.sendAugmentView(id);
+        for (const id of ids) {
+            if (this.state.phase === "playing") {
+                this.postWorker({ t: "setAugments", round: this.state.round, id, augments: this.draft.pickedBy(id) });
+            }
+        }
+    }
+
+    /** a player takes one of its options, in the window before a round or in the middle of it */
+    private takeAugment(playerId: string, augmentId: string) {
+        const phase = this.state.phase;
+        if (!this.hasAugments || (phase !== "intermission" && phase !== "playing")) return;
+        if (!this.draft.pick(playerId, augmentId)) return;
+        this.afterAugmentChange([playerId]);
+        // the window before the first round closes as soon as everybody has chosen
+        if (phase === "intermission" && this.state.round === 0 && !this.draft.anyPending(this.playerIds)) {
+            clearTimeout(this.roundTimeout);
+            this.startRound();
+        }
+    }
+
+    /** the choices of the middle of a round whose time ran out are taken at random */
+    private expireAugments() {
+        if (this.state.phase !== "playing" || !this.hasAugments) return;
+        const changed = this.draft.expire();
+        if (changed.length > 0) this.afterAugmentChange(changed);
+    }
+
+    /** what the worker saw in the round, for the triggers of the augments */
+    private onAugmentEvent(event: AugmentEvent, round: number) {
+        if (round !== this.state.round || this.state.phase !== "playing" || !this.hasAugments) return;
+        if (event.on === "overtime") {
+            // nothing else is offered: the choices still open are decided
+            this.afterAugmentChange(this.draft.autoPick());
+            return;
+        }
+        const roster = this.state.players.map((p) => ({ id: p.id, team: p.team }));
+        const offered = this.draft.event(event, roster);
+        for (const id of offered) {
+            if (this.state.players.find((p) => p.id === id)?.bot) this.draft.autoPickPlayer(id);
+        }
+        this.afterAugmentChange(offered);
+    }
+
+    /**
+     * Opens the window to choose before the first round when the mode has one (`start` trigger). The round
+     * starts when everybody chose or the time ends. Returns false when there is no window.
+     */
+    private openStartWindow() {
+        const rules = this.rules;
+        const start = rules.augments?.triggers.find((t) => t.on === "start");
+        if (!start || !hasStartWindow(rules)) return false;
+        this.offerAugments(this.playerIds, start.picks);
+        if (!this.draft.anyPending(this.playerIds)) return false;
+
+        this.state.phase = "intermission";
+        this.state.round = 0;
+        this.syncAugments();
+        this.broadcastLobby();
+        this.roundTimeout = window.setTimeout(() => {
+            if (this.state.phase === "intermission" && this.state.round === 0) this.startRound();
+        }, intermissionSeconds(rules, 0) * 1000);
+        return true;
     }
 
     private leadingTeam(): ArenaTeam {
@@ -953,6 +1061,7 @@ export class ArenaHostSession extends ArenaSession {
         this.closed = true;
         clearTimeout(this.roundTimeout);
         clearInterval(this.netTimer);
+        clearInterval(this.augmentTimer);
         unregisterNetStats("host");
         for (const peer of this.peers.values()) {
             unregisterNetStats(peer.id);
@@ -1095,11 +1204,19 @@ export class ArenaGuestSession extends ArenaSession {
                 this.events.onScore();
                 break;
             case "augments":
-                this.augments = {
+                this.setAugmentView({
                     picked: Array.isArray(msg.view?.picked) ? msg.view.picked.map(String) : [],
                     ...(Array.isArray(msg.view?.offer) ? { offer: msg.view.offer.map(String) } : {}),
-                };
-                this.events.onAugments();
+                    ...(typeof msg.view?.seconds === "number" ? { seconds: msg.view.seconds } : {}),
+                    ...(typeof msg.view?.queued === "number" ? { queued: msg.view.queued } : {}),
+                    ...(msg.view?.mates && typeof msg.view.mates === "object"
+                        ? {
+                            mates: Object.fromEntries(
+                                Object.entries(msg.view.mates).map(([id, picks]) => [id, picks.map(String)]),
+                            ),
+                        }
+                        : {}),
+                });
                 break;
             case "kick":
                 this.close(msg.reason);
